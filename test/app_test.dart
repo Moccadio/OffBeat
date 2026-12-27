@@ -250,13 +250,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('About OffBeat'));
     await tester.pumpAndSettle();
-    // The daily look failed quietly; the one asked for says why.
+    // The app's own look failed quietly; the one asked for says why.
     expect(find.text('Not checked yet'), findsOneWidget);
     await tester.tap(find.text('Check for updates'));
     await tester.pumpAndSettle();
     expect(find.textContaining('No internet connection'), findsOneWidget);
 
-    expect(find.textContaining('once a day for updates'), findsOneWidget);
+    expect(find.textContaining('to look for updates'), findsOneWidget);
     expect(find.text('Pop-up for new versions'), findsOneWidget);
     await closeApp(tester, db);
   });

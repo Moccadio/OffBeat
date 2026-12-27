@@ -89,20 +89,33 @@ void main() {
     return (notifier, () => container.read(updateProvider));
   }
 
-  test('looks once a day, and remembers what it found', () async {
-    var (_, state) = await open();
+  test('looks each time the app opens, and hourly on coming back', () async {
+    online = (version: '1.0.0', notes: '', file: null);
+    await open();
     expect(asked, 1);
+
+    // Released minutes after the last look.
+    online = (version: '99.0.0', notes: '', file: null);
+    now = now.add(const Duration(minutes: 5));
+    final (notifier, state) = await open();
+    expect(asked, 2);
     expect(state().popupDue, isTrue);
 
-    now = now.add(const Duration(hours: 5));
-    (_, state) = await open();
-    expect(asked, 1);
+    now = now.add(const Duration(minutes: 50));
+    await notifier.checkIfDue();
+    expect(asked, 2);
+    now = now.add(const Duration(minutes: 11));
+    await notifier.checkIfDue();
+    expect(asked, 3);
+  });
+
+  test('remembers what it found when opened offline', () async {
+    await open();
+    online = null;
+    final (_, state) = await open();
     expect(state().newer?.version, '99.0.0');
     expect(state().popupDue, isTrue);
-
-    now = now.add(const Duration(hours: 20));
-    await open();
-    expect(asked, 2);
+    expect(state().problem, isNull);
   });
 
   test('Later hides that version for three days, not the next one', () async {

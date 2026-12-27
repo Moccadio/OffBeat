@@ -225,7 +225,7 @@ class AboutScreen extends ConsumerWidget {
           ListTile(
             leading: const Icon(Icons.public_outlined),
             title: const Text(
-              'Internet only when you ask, and once a day for updates',
+              'Internet only when you ask, and to look for updates',
             ),
             subtitle: Text(
               Platform.isWindows

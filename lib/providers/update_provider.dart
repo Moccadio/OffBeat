@@ -37,7 +37,8 @@ final updateClockProvider = Provider<DateTime Function()>(
   (ref) => DateTime.now,
 );
 
-/// A newer OffBeat: looked for once a day, and when asked on About.
+/// A newer OffBeat: looked for when the app opens, on coming back to it
+/// after a while, and when asked on About.
 final updateProvider = NotifierProvider<UpdateNotifier, UpdateState>(
   UpdateNotifier.new,
 );
@@ -100,15 +101,17 @@ class UpdateState {
 }
 
 class UpdateNotifier extends Notifier<UpdateState> {
-  static const _every = Duration(days: 1);
+  /// The least time between two looks nobody asked for, while the app
+  /// stays open.
+  static const _every = Duration(hours: 1);
   static const _laterFor = Duration(days: 3);
-
-  /// After a failed look (offline), the wait before trying again.
-  static const _retry = Duration(hours: 1);
 
   bool _popup = true;
   Release? _latest;
   DateTime? _checkedAt;
+
+  /// When it last looked, answered or not. Not saved, so opening the app
+  /// always looks.
   DateTime? _triedAt;
   String? _laterVersion;
   DateTime? _laterUntil;
@@ -194,13 +197,13 @@ class UpdateNotifier extends Notifier<UpdateState> {
   static DateTime? _time(Object? ms) =>
       ms is int ? DateTime.fromMillisecondsSinceEpoch(ms) : null;
 
-  /// Looks for a new version if that wasn't done today. Says nothing when
-  /// it fails: nobody asked.
+  /// Looks for a new version if that wasn't done in the last hour. Says
+  /// nothing when it fails: nobody asked.
   Future<void> checkIfDue() async {
     await _loaded;
     if (!ref.mounted) return;
     _show(); // Later may have run out.
-    if (_within(_checkedAt, _every) || _within(_triedAt, _retry)) return;
+    if (_within(_triedAt, _every)) return;
     await _check(asked: false);
   }
 
@@ -211,10 +214,10 @@ class UpdateNotifier extends Notifier<UpdateState> {
   }
 
   Future<void> _check({required bool asked}) async {
-    // One at a time; a tap during the daily look waits for that one.
+    // One at a time; a tap during the app's own look waits for that one.
     if (_running case final running?) {
       await running;
-      if (!asked || !ref.mounted || _within(_checkedAt, _retry)) return;
+      if (!asked || !ref.mounted || _within(_checkedAt, _every)) return;
     }
     await (_running = _fetch(asked: asked).whenComplete(() => _running = null));
   }

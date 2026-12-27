@@ -16,9 +16,14 @@ import 'toast.dart';
 /// what a toast would.
 bool _open = false;
 
+/// The version told of while music played, so that is said once until the
+/// app is started again.
+String? _saidWhilePlaying;
+
 /// Tells of a newer OffBeat on the main screen ([context], from its
-/// build): a pop-up, or a short message when pop-ups are off. News that
-/// comes at a bad time waits until the app is opened again.
+/// build): a pop-up, or a short message when pop-ups are off or music
+/// plays. News that comes over another page waits until the app is opened
+/// again.
 void listenForUpdates(BuildContext context, WidgetRef ref) {
   // Kept going, so it is known when news comes.
   ref.listen(playingProvider, (_, _) {});
@@ -57,7 +62,12 @@ void listenForUpdates(BuildContext context, WidgetRef ref) {
     }
     if (update.popupDue) {
       // Nor over the music's buttons while they may be wanted.
-      if (!ref.read(playingProvider)) showUpdate(context, ref);
+      if (!ref.read(playingProvider)) {
+        showUpdate(context, ref);
+      } else if (_saidWhilePlaying != newer.version) {
+        _saidWhilePlaying = newer.version;
+        say('OffBeat ${newer.version} is available');
+      }
     } else if (update.messageDue) {
       notifier.told();
       say('OffBeat ${newer.version} is available');

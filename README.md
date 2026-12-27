@@ -16,8 +16,8 @@
 No account, no streaming. OffBeat plays the music files that are already on
 your device: MP3, M4A, FLAC, WAV, OGG and Opus. The internet is only used
 when you ask for it: a cover search (iTunes, Google Images), lyrics
-(LRCLIB), or the karaoke model, fetched once. Once a day it also looks on
-GitHub for a new version.
+(LRCLIB), or the karaoke model, fetched once. It also looks on GitHub
+for a new version when it opens.
 
 ## Features
 
@@ -143,7 +143,7 @@ Settings › Backup & restore › **Back up everything**, uninstall OffBeat,
 install the new version, then use **Restore from file**. Your music files are
 not touched. From 1.3.0 on, each update installs over the last one.
 
-From 1.7.0 on, OffBeat looks for a new version once a day and tells you;
+From 1.7.0 on, OffBeat looks for a new version by itself and tells you;
 **Update** downloads it, checks it and installs it. On a laptop the old
 version comes back when something fails.
 
