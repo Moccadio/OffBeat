@@ -9,15 +9,17 @@
 ![Flutter](https://img.shields.io/badge/Flutter-161a19?style=flat-square&logo=flutter&logoColor=47d4a9)
 ![Android](https://img.shields.io/badge/Android-161a19?style=flat-square&logo=android&logoColor=47d4a9)
 ![Windows](https://img.shields.io/badge/Windows-161a19?style=flat-square&logo=windows11&logoColor=47d4a9)
-![Version](https://img.shields.io/badge/version-1.8.2-47d4a9?style=flat-square&labelColor=161a19)
+![Version](https://img.shields.io/badge/version-1.9.0-47d4a9?style=flat-square&labelColor=161a19)
 
 </div>
 
-No account, no streaming. OffBeat plays the music files that are already on
+No account, no tracking. OffBeat plays the music files that are already on
 your device: MP3, M4A, FLAC, WAV, OGG and Opus. The internet is only used
 when you ask for it: a cover search (iTunes, Google Images), lyrics
-(LRCLIB), or the karaoke model, fetched once. It also looks on GitHub
-for a new version when it opens.
+(LRCLIB), the karaoke model, fetched once, or, on a laptop, finding,
+playing and downloading songs from YouTube. There, a search in the Library
+for a song you don't have goes on to YouTube by itself. It also looks on
+GitHub for a new version when it opens.
 
 ## Features
 
@@ -31,6 +33,27 @@ for a new version when it opens.
 - Continues where you left off
 - On a laptop, keeps playing when the screen turns itself off; Now Playing
   keeps the screen on, until 5 minutes after the music stops
+
+**Songs from YouTube**
+- On the phone, search in the Library or paste a link there; on Windows also
+  on the **Download** page. A link (SoundCloud and many other sites work
+  too) shows its song first. Then play it, queue it or download it; a
+  download is saved with its title, artist and cover
+- The Library's search goes on to YouTube when you don't have the song; when
+  you do, press Enter to look there too
+- Click a result to play it without saving it. A song takes some ten to
+  twenty seconds to fetch, now and then longer; the first two results are
+  fetched as soon as they show, and play at once when they say **Ready**. On
+  mobile data the phone waits until you tap (Settings › Library)
+- **Add to queue** and **Play next** fetch songs while another one plays, so
+  the next starts without a wait. They share one queue with your library's
+  songs; a small cloud marks them
+- Played songs are kept apart from your library, in at most 1 GB; the ones
+  not played for longest go first. Download a song to edit it, or to put it
+  in Favorites or a playlist
+- This leans on [yt-dlp](https://github.com/yt-dlp/yt-dlp), fetched the first
+  time and kept up to date. When YouTube changes something, it can stop
+  working until yt-dlp catches up
 
 **Library**
 - Scans your music folders (subfolders too); **Rescan** picks up new and
@@ -63,8 +86,8 @@ for a new version when it opens.
   line
 
 **Sound**
-- Speed and pitch, and an equalizer with presets (Android and Windows),
-  bass boost on Android. A speed or pitch set without Remember stays for the
+- Speed and pitch, and an equalizer with presets and bass boost
+  (Android and Windows). A speed or pitch set without Remember stays for the
   next songs too
 - Natural vocals: a higher or lower pitch keeps the singer's own voice
   instead of a chipmunk or a slowed-down one, made on the device in a few
@@ -240,3 +263,9 @@ After changing a database table, regenerate the drift code:
 ```bash
 dart run build_runner build
 ```
+
+## License
+
+OffBeat is free software under the [GNU GPL 3.0](LICENSE). Its Android app
+includes [youtubedl-android](https://github.com/yausername/youtubedl-android),
+which has the same license.
