@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -9,11 +11,15 @@ import '../core/layout.dart';
 import '../core/theme.dart';
 import '../core/utils/song_filter.dart';
 import '../providers/browse_provider.dart';
+import '../providers/download_provider.dart';
 import '../providers/library_provider.dart';
+import '../providers/online_search_provider.dart';
+import '../services/downloader.dart';
 import '../widgets/collection_header.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/glass.dart';
+import '../widgets/online_results.dart';
 import '../widgets/shelf.dart';
 import '../widgets/song_list.dart';
 import '../widgets/search_highlight.dart';
@@ -131,6 +137,13 @@ class LibraryScreenState extends ConsumerState<LibraryScreen> {
       ],
     );
 
+    const noMatch = EmptyState(
+      icon: Icons.search_off_rounded,
+      title: 'No songs match',
+      hint: 'Try another word, or check the hidden folders in Settings.',
+    );
+    final online = searching && _canSearchOnline;
+
     if (_view != _View.songs) {
       return Scaffold(
         body: CustomScrollView(
@@ -168,15 +181,19 @@ class LibraryScreenState extends ConsumerState<LibraryScreen> {
           countLabel: searching
               ? songCountLabel(visibleSongs.length, totalSongs)
               : songsAndLength(visibleSongs),
-          empty: searching
-              ? EmptyState(
-                  icon: Icons.search_off_rounded,
-                  title: 'No songs match',
-                  hint:
-                      'Try another word, or check the hidden folders in '
-                      'Settings.',
-                )
+          empty: online
+              ? null
+              : searching
+              ? noMatch
               : const AllSongsHidden(),
+          // In the footer when there's more to search below it: the empty
+          // view takes the whole page.
+          footer: online
+              ? _OnlineMatches(
+                  query: query.trim(),
+                  nothingHere: visibleSongs.isEmpty ? noMatch : null,
+                )
+              : null,
           scanning: library.isScanning && !_refreshing,
           onRefresh: _refresh,
           letterOf: sort.by.isText ? (song) => sortLetter(song, sort)! : null,
@@ -233,6 +250,16 @@ class LibraryScreenState extends ConsumerState<LibraryScreen> {
         ),
       ),
       onChanged: ref.read(librarySearchProvider.notifier).set,
+      // Enter goes on to YouTube at once.
+      onSubmitted: (text) {
+        if (_view != _View.songs || !_canSearchOnline) return;
+        ref.read(onlineSearchProvider.notifier).searchOnce(text);
+        // Enter lets go of the field; the next words should go in it. Not
+        // on a phone, where the keyboard would stay over the results.
+        if (defaultTargetPlatform == TargetPlatform.windows) {
+          _searchFocus.requestFocus();
+        }
+      },
     ),
   );
 
@@ -455,6 +482,129 @@ class _GroupedMatches extends ConsumerWidget {
     );
   }
 }
+
+/// The same words on YouTube, under the library's own songs. By itself only
+/// when the library has nothing ([nothingHere] is set), and once the typing
+/// stops: it takes some seconds and the internet, and most searches here are
+/// for a song that's there. Else with a click, or Enter.
+class _OnlineMatches extends ConsumerStatefulWidget {
+  const _OnlineMatches({required this.query, this.nothingHere});
+
+  final String query;
+
+  /// Says the library has no match; shown until YouTube is searched.
+  final Widget? nothingHere;
+
+  @override
+  ConsumerState<_OnlineMatches> createState() => _OnlineMatchesState();
+}
+
+class _OnlineMatchesState extends ConsumerState<_OnlineMatches> {
+  /// Runs out when the typing has stopped.
+  Timer? _typing;
+
+  @override
+  void initState() {
+    super.initState();
+    _wait();
+  }
+
+  @override
+  void didUpdateWidget(_OnlineMatches old) {
+    super.didUpdateWidget(old);
+    if (old.query != widget.query ||
+        (old.nothingHere == null) != (widget.nothingHere == null)) {
+      _wait();
+    }
+  }
+
+  @override
+  void dispose() {
+    _typing?.cancel();
+    super.dispose();
+  }
+
+  void _wait() {
+    _typing?.cancel();
+    _typing = null;
+    // A single letter isn't a song yet.
+    if (widget.nothingHere == null || widget.query.length < 2) return;
+    _typing = Timer(const Duration(seconds: 1), () {
+      setState(() => _typing = null);
+      ref.read(onlineSearchProvider.notifier).searchOnce(widget.query);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final query = widget.query;
+    final results = ref.watch(
+      onlineSearchProvider.select((s) => s.text == query ? s.results : null),
+    );
+    final status = ref.watch(downloadProvider.select((s) => s.status));
+    final link = isLink(query);
+    final missing = widget.nothingHere != null;
+    final loading = results == null ? _typing != null : results.isLoading;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (loading)
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              leading: const SizedBox.square(
+                dimension: 20,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
+              ),
+              title: Text(link ? 'Looking up the link…' : 'Searching YouTube…'),
+              subtitle: status == null
+                  ? missing && !link
+                        ? const Text('Not in your library')
+                        : null
+                  : Text('$status This happens once.'),
+            )
+          else if (results == null) ...[
+            ?widget.nothingHere,
+            const Divider(indent: 16, endIndent: 16),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              leading: Icon(
+                link ? Icons.link_rounded : Icons.travel_explore_rounded,
+              ),
+              title: Text(
+                link ? 'Look up this link' : 'Search YouTube for “$query”',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () =>
+                  ref.read(onlineSearchProvider.notifier).search(query),
+            ),
+          ] else ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+              child: Text(
+                link
+                    ? 'From the link'
+                    : missing
+                    ? 'Not in your library · from YouTube'
+                    : 'On YouTube',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            const OnlineResults(compact: true),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Where yt-dlp runs (services/downloader.dart).
+bool get _canSearchOnline =>
+    defaultTargetPlatform == TargetPlatform.windows ||
+    defaultTargetPlatform == TargetPlatform.android;
 
 const _pill = OutlineInputBorder(
   borderRadius: BorderRadius.all(Radius.circular(Radii.pill)),

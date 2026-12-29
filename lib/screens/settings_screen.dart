@@ -12,6 +12,7 @@ import '../core/layout.dart';
 import '../core/theme.dart';
 import '../core/utils/friendly_error.dart';
 import '../providers/download_provider.dart';
+import '../providers/online_play_provider.dart';
 import '../providers/sync_provider.dart';
 import '../providers/karaoke_provider.dart';
 import '../providers/library_provider.dart';

@@ -53,6 +53,10 @@ class MainActivity : AudioServiceActivity() {
                     result.notImplemented()
                 }
             }
+        // Used by lib/services/downloader.dart. The app's context too: songs
+        // are fetched for the queue while the screen is closed.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, YTDLP_CHANNEL)
+            .setMethodCallHandler { call, result -> YtDlp.handle(app, call, result) }
         // Used by lib/services/audio_permission.dart.
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).apply {
             setMethodCallHandler { call, result ->
@@ -400,6 +404,7 @@ class MainActivity : AudioServiceActivity() {
         const val REMUX_CHANNEL = "offbeat/remux"
         const val DECODE_CHANNEL = "offbeat/decode"
         const val WIDGET_CHANNEL = "offbeat/widget"
+        const val YTDLP_CHANNEL = "offbeat/ytdlp"
         const val INSTALL_CHANNEL = "offbeat/install"
         const val REQUEST_AUDIO = 4201
         const val REQUEST_WRITE = 4202

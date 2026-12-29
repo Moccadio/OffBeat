@@ -89,11 +89,10 @@ class LibrarySettingsScreen extends ConsumerWidget {
             ),
           ],
         ),
-        // Downloading runs on the laptop only.
-        if (Platform.isWindows) ...[
-          const SizedBox(height: 16),
-          SettingsGroup(
-            children: [
+        const SizedBox(height: 16),
+        SettingsGroup(
+          children: [
+            if (Platform.isWindows)
               ListTile(
                 leading: const Icon(Icons.download_for_offline_outlined),
                 title: const Text('Downloads and Sync go to'),
@@ -103,19 +102,29 @@ class LibrarySettingsScreen extends ConsumerWidget {
                   child: const Text('Change'),
                 ),
               ),
-              SwitchListTile(
-                secondary: const Icon(Icons.edit_note_rounded),
-                title: const Text('Edit after downloading'),
-                subtitle: const Text(
-                  'Open Edit song when a download finishes, to fix its '
-                  'title, artist or cover',
-                ),
-                value: ref.watch(editAfterDownloadProvider),
-                onChanged: ref.read(editAfterDownloadProvider.notifier).set,
+            SwitchListTile(
+              secondary: const Icon(Icons.edit_note_rounded),
+              title: const Text('Edit after downloading'),
+              subtitle: const Text(
+                'Open Edit song when a download finishes, to fix its '
+                'title, artist or cover',
               ),
-            ],
-          ),
-        ],
+              value: ref.watch(editAfterDownloadProvider),
+              onChanged: ref.read(editAfterDownloadProvider.notifier).set,
+            ),
+            if (Platform.isAndroid)
+              SwitchListTile(
+                secondary: const Icon(Icons.signal_cellular_alt_rounded),
+                title: const Text('Get songs ahead on mobile data'),
+                subtitle: const Text(
+                  'The first songs found on YouTube start sooner, but use '
+                  "data even when you don't play them",
+                ),
+                value: ref.watch(aheadOnMobileDataProvider).value ?? false,
+                onChanged: ref.read(aheadOnMobileDataProvider.notifier).set,
+              ),
+          ],
+        ),
       ],
     );
   }

@@ -16,18 +16,28 @@ import 'cover_search.dart';
 import 'mp4_flatten.dart';
 import 'tag_writer.dart';
 
-/// Downloading songs from YouTube (and other sites yt-dlp knows) on the
-/// laptop, with yt-dlp. It and deno, the JavaScript runtime yt-dlp needs
+/// Downloading songs from YouTube (and other sites yt-dlp knows) with
+/// yt-dlp. It and, on the laptop, deno, the JavaScript runtime yt-dlp needs
 /// for YouTube, are fetched from their GitHub releases the first time and
-/// checked against the releases' SHA-256 sums. No ffmpeg: the audio comes
-/// as M4A and Windows' own remux (windows/runner/remux.cpp) tidies it.
+/// checked against the releases' SHA-256 sums. On the phone, Python and
+/// QuickJS to run it come with the app (YtDlp.kt). No ffmpeg: the audio
+/// comes as M4A and the system's own remux (windows/runner/remux.cpp,
+/// Remux.kt) tidies it.
 class Downloader {
   Downloader(this.toolsDir);
 
-  /// Where yt-dlp.exe and deno.exe are kept (the app's support folder).
+  /// Where yt-dlp and deno.exe are kept (the app's support folder).
   final String toolsDir;
 
-  String get ytDlp => p.join(toolsDir, 'yt-dlp.exe');
+  /// yt-dlp's name in its release; on the phone the one for Python.
+  static final _ytDlpFile = Platform.isAndroid ? 'yt-dlp' : 'yt-dlp.exe';
+
+  static const _channel = MethodChannel('offbeat/ytdlp');
+
+  /// On the phone, where Python (`python` and its `home`) and `quickjs` are.
+  Map<String, String> _phone = const {};
+
+  String get ytDlp => p.join(toolsDir, _ytDlpFile);
   String get deno => p.join(toolsDir, 'deno.exe');
   String get _updated => p.join(toolsDir, 'updated');
 
@@ -41,7 +51,8 @@ class Downloader {
   static const _maxTool = 400 << 20;
 
   Future<bool> get ready async =>
-      await File(ytDlp).exists() && await File(deno).exists();
+      await File(ytDlp).exists() &&
+      (Platform.isAndroid || await File(deno).exists());
 
   /// Fetches the tools when missing; [status] says which one, for the
   /// first time it takes a while. Then, once a week, lets yt-dlp update
@@ -66,26 +77,17 @@ class Downloader {
     void Function(String step) step,
   ) async {
     await Directory(toolsDir).create(recursive: true);
+    if (Platform.isAndroid && _phone.isEmpty) {
+      step('Unpacking Python');
+      _phone =
+          await _channel.invokeMapMethod<String, String>('prepare') ?? const {};
+    }
     if (!await File(ytDlp).exists()) {
       status?.call('Getting yt-dlp…');
-      step('Getting yt-dlp from $_ytDlpRelease');
-      final sums = utf8.decode(
-        await downloadBytes('$_ytDlpRelease/SHA2-256SUMS'),
-      );
-      final bytes = await downloadBytes(
-        '$_ytDlpRelease/yt-dlp.exe',
-        maxBytes: _maxTool,
-      );
-      _check(bytes, sumFor(sums, 'yt-dlp.exe'), 'yt-dlp');
-      step('Saving $ytDlp');
-      // Saved beside it first: a half-written yt-dlp.exe would otherwise
-      // count as there, and never be fetched again.
-      final part = File('$ytDlp.part');
-      await part.writeAsBytes(bytes, flush: true);
-      await part.rename(ytDlp);
+      await _fetchYtDlp(step);
       await File(_updated).writeAsString('${DateTime.now()}');
     }
-    if (!await File(deno).exists()) {
+    if (!Platform.isAndroid && !await File(deno).exists()) {
       status?.call('Getting deno…');
       step('Getting deno from $_denoZip');
       final sum = utf8.decode(await downloadBytes('$_denoZip.sha256sum'));
@@ -125,9 +127,42 @@ class Downloader {
       status?.call('Updating yt-dlp…');
       step('Updating yt-dlp');
       // A failed update keeps the old yt-dlp, which may still work.
-      await Process.run(ytDlp, ['-U']);
+      if (Platform.isAndroid) {
+        try {
+          await _fetchYtDlp(step);
+        } catch (error) {
+          await logProblem('Updating yt-dlp', error);
+        }
+      } else {
+        await Process.run(ytDlp, ['-U']);
+      }
       await stamp.writeAsString('${DateTime.now()}');
     }
+  }
+
+  /// The newest yt-dlp, unless that's the one here.
+  Future<void> _fetchYtDlp(void Function(String step) step) async {
+    step('Getting yt-dlp from $_ytDlpRelease');
+    final sums = utf8.decode(
+      await downloadBytes('$_ytDlpRelease/SHA2-256SUMS'),
+    );
+    final sum = sumFor(sums, _ytDlpFile);
+    final file = File(ytDlp);
+    if (await file.exists() &&
+        '${sha256.convert(await file.readAsBytes())}' == sum) {
+      return;
+    }
+    final bytes = await downloadBytes(
+      '$_ytDlpRelease/$_ytDlpFile',
+      maxBytes: _maxTool,
+    );
+    _check(bytes, sum, 'yt-dlp');
+    step('Saving $ytDlp');
+    // Saved beside it first: a half-written yt-dlp would otherwise count
+    // as there, and never be fetched again.
+    final part = File('$ytDlp.part');
+    await part.writeAsBytes(bytes, flush: true);
+    await part.rename(ytDlp);
   }
 
   static void _check(List<int> bytes, String? expected, String what) {
@@ -148,33 +183,152 @@ class Downloader {
     '--encoding',
     'utf-8',
     '--js-runtimes',
-    'deno:$deno',
+    if (Platform.isAndroid) ...[
+      'quickjs:${_phone['quickjs']}',
+      '--cache-dir',
+      p.join(toolsDir, 'cache'),
+    ] else
+      'deno:$deno',
   ];
+
+  /// Runs yt-dlp with [arguments]. It unpacks itself (30 MB) into the temp
+  /// folder each time and, when stopped, leaves that behind. So it gets
+  /// [temp] for it, which is deleted afterwards.
+  Future<Process> _run(List<String> arguments, Directory temp) {
+    final all = [..._common, ...arguments];
+    if (!Platform.isAndroid) {
+      return Process.start(
+        ytDlp,
+        all,
+        environment: {'TEMP': temp.path, 'TMP': temp.path},
+      );
+    }
+    final home = _phone['home']!;
+    return Process.start(
+      _phone['python']!,
+      [ytDlp, ...all],
+      environment: {
+        'PYTHONHOME': home,
+        'HOME': home,
+        'LD_LIBRARY_PATH': '$home/lib',
+        'SSL_CERT_FILE': '$home/etc/tls/cert.pem',
+        'TMPDIR': temp.path,
+      },
+    );
+  }
 
   /// Reads yt-dlp's output without failing on a stray byte.
   static const _text = Utf8Codec(allowMalformed: true);
 
   /// Videos on YouTube for [query]: the song's official audio first.
-  Future<List<VideoResult>> search(String query) async {
-    final result = await Process.run(
-      ytDlp,
-      [
-        ..._common,
+  /// [started] gets the process, for [stopProcess].
+  Future<List<VideoResult>> search(
+    String query, {
+    void Function(Process process)? started,
+  }) async => rankResults(
+    parseSearch(
+      await _ask('search', [
         '--flat-playlist',
         '--dump-single-json',
         'ytsearch15:$query',
-      ],
-      stdoutEncoding: _text,
-      stderrEncoding: _text,
+      ], started),
+    ),
+  );
+
+  /// What is at the link [url], without downloading it: of a playlist, the
+  /// first song. [started] gets the process, for [stopProcess].
+  Future<VideoResult> lookUp(
+    String url, {
+    void Function(Process process)? started,
+  }) async {
+    final found = await _withClients(
+      url,
+      (client) => _ask('link', [
+        ..._oneSong,
+        ...client,
+        '--dump-json',
+        // Ends the options: the address can never be read as one.
+        '--',
+        url,
+      ], started),
     );
-    if (result.exitCode != 0) {
-      debugPrint('yt-dlp search: ${result.stderr}');
-      throw DownloadException(
-        errorOf(result.stderr as String),
-        details: 'yt-dlp search, exit ${result.exitCode}:\n${result.stderr}',
-      );
+    final line = const LineSplitter()
+        .convert(found)
+        .where((line) => line.startsWith('{'))
+        .firstOrNull;
+    if (line == null) {
+      throw const DownloadException('No audio was found at this link.');
     }
-    return rankResults(parseSearch(result.stdout as String));
+    return resultFromInfo(jsonDecode(line) as Map<String, dynamic>, url);
+  }
+
+  /// One song's audio, in a kind the app can tag; of a playlist, the first.
+  static const _oneSong = [
+    '--no-playlist',
+    '--playlist-items',
+    '1',
+    '-f',
+    'bestaudio[ext=m4a]/bestaudio[ext=mp3]',
+  ];
+
+  /// What yt-dlp prints for [arguments]; [what] names it in the log.
+  Future<String> _ask(
+    String what,
+    List<String> arguments,
+    void Function(Process process)? started,
+  ) async {
+    final temp = await Directory.systemTemp.createTemp('offbeat-dl');
+    try {
+      final process = await _run(arguments, temp);
+      started?.call(process);
+      final (found, errors) = await (
+        process.stdout.transform(_text.decoder).join(),
+        process.stderr.transform(_text.decoder).join(),
+      ).wait;
+      final code = await process.exitCode;
+      if (code != 0) {
+        debugPrint('yt-dlp $what: $errors');
+        throw DownloadException(
+          errorOf(errors),
+          details: 'yt-dlp $what, exit $code:\n$errors',
+          mayWork: _stopped[process] == null && refused(errors),
+        );
+      }
+      return found;
+    } finally {
+      await deleteFolder(temp);
+    }
+  }
+
+  /// The apps yt-dlp poses as to YouTube, one after another until the song
+  /// comes. On the phone first the one that needs no JavaScript: its
+  /// QuickJS takes some 20 seconds for that, where deno on the laptop is
+  /// quick. YouTube refuses that one now and then, but often not twice.
+  static List<String?> clientsFor(String url, {required bool phone}) =>
+      phone && siteOf(url) == 'YouTube'
+      ? const ['visionos', 'visionos', null]
+      : const [null];
+
+  /// What [ask] gets for [url] with yt-dlp's arguments for each of the
+  /// [clientsFor] it, until one isn't refused.
+  static Future<T> _withClients<T>(
+    String url,
+    Future<T> Function(List<String> client) ask,
+  ) async {
+    final clients = [
+      for (final client in clientsFor(url, phone: Platform.isAndroid))
+        client == null
+            ? const <String>[]
+            : ['--extractor-args', 'youtube:player_client=$client'],
+    ];
+    for (final client in clients.take(clients.length - 1)) {
+      try {
+        return await ask(client);
+      } on DownloadException catch (error) {
+        if (!error.mayWork) rethrow;
+      }
+    }
+    return ask(clients.last);
   }
 
   /// Downloads the audio of [url] into [folder] as a tagged M4A (or MP3,
@@ -187,17 +341,32 @@ class Downloader {
     void Function(Process process)? started,
     void Function(String title, String? thumbnail)? found,
   }) async {
+    return _withClients(
+      url,
+      (client) => _download(url, folder, client, progress, started, found),
+    );
+  }
+
+  /// [download], posing as yt-dlp's [client] arguments say.
+  Future<String> _download(
+    String url,
+    String folder,
+    List<String> client,
+    void Function(double progress)? progress,
+    void Function(Process process)? started,
+    void Function(String title, String? thumbnail)? found,
+  ) async {
     final temp = await Directory.systemTemp.createTemp('offbeat-dl');
+    // Apart from the audio, which is looked for in [temp] itself.
+    final own = await Directory(p.join(temp.path, 'yt-dlp')).create();
     try {
-      final process = await Process.start(ytDlp, [
-        ..._common,
-        '--no-playlist',
+      final process = await _run([
+        ..._oneSong,
+        ...client,
         '--no-part',
         '--no-mtime',
         '--fixup',
         'never',
-        '-f',
-        'bestaudio[ext=m4a]/bestaudio[ext=mp3]',
         '--dump-json',
         '--no-simulate',
         '--progress',
@@ -209,7 +378,7 @@ class Downloader {
         // Ends the options: the address can never be read as one.
         '--',
         url,
-      ]);
+      ], own);
       started?.call(process);
       Map<String, dynamic>? info;
       final errors = StringBuffer();
@@ -236,6 +405,7 @@ class Downloader {
         throw DownloadException(
           errorOf(errors.toString()),
           details: 'yt-dlp download, exit $code:\n$errors',
+          mayWork: _stopped[process] == null && refused('$errors'),
         );
       }
       final audio = temp.listSync().whereType<File>().firstOrNull;
@@ -244,7 +414,7 @@ class Downloader {
       }
       return await _finish(audio.path, info!, folder);
     } finally {
-      await temp.delete(recursive: true).catchError((_) => temp);
+      await deleteFolder(temp);
     }
   }
 
@@ -272,6 +442,8 @@ class Downloader {
         source = plain;
       } on PlatformException {
         // Not tidied: it still plays; tags may not go in.
+      } on MissingPluginException {
+        // The same: Android closed the screen while the music plays on.
       }
     }
     final cover = await _cover(info);
@@ -309,9 +481,51 @@ class Downloader {
   }
 }
 
+/// The processes ended by [stopProcess].
+final _stopped = Expando<bool>();
+
+/// Whether the internet here is mobile data, or a Wi-Fi marked as costing
+/// money. Never on the laptop.
+Future<bool> onMeteredInternet() async =>
+    Platform.isAndroid &&
+    (await Downloader._channel.invokeMethod<bool>('metered') ?? false);
+
+/// Stops [process] and what it started. yt-dlp.exe runs as two processes,
+/// and killing the first left the second going, still downloading.
+Future<void> stopProcess(Process process) async {
+  _stopped[process] = true;
+  if (!Platform.isWindows) {
+    // As Ctrl+C: yt-dlp then stops its JavaScript too.
+    process.kill(ProcessSignal.sigint);
+    return;
+  }
+  try {
+    await Process.run('taskkill', ['/PID', '${process.pid}', '/T', '/F']);
+  } on ProcessException {
+    process.kill();
+  }
+}
+
+/// Deletes [folder]; Windows may hold files of a program stopped just now
+/// for a moment, so it's tried a few times.
+Future<void> deleteFolder(Directory folder) async {
+  for (var tries = 0; tries < 5; tries++) {
+    try {
+      await folder.delete(recursive: true);
+      return;
+    } on FileSystemException {
+      if (!await folder.exists()) return;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+  }
+}
+
 /// Something went wrong downloading; [message] is shown as it is.
 class DownloadException implements Exception, UserFacingError, DetailedError {
-  const DownloadException(this.message, {this.details});
+  const DownloadException(this.message, {this.details, this.mayWork = false});
+
+  /// Asking YouTube again, perhaps in another way, may still work.
+  final bool mayWork;
 
   @override
   final String message;
@@ -369,14 +583,40 @@ List<VideoResult> parseSearch(String json) {
           title: entry['title'] as String? ?? id,
           channel:
               entry['channel'] as String? ?? entry['uploader'] as String? ?? '',
-          duration: switch (entry['duration']) {
-            final num seconds => Duration(seconds: seconds.round()),
-            _ => null,
-          },
+          duration: _seconds(entry['duration']),
           thumbnail: _thumbnail(entry['thumbnails']),
         ),
   ];
 }
+
+/// The song at [link], from yt-dlp's details of it. Its own address rather
+/// than [link], which may be a short one: the same song found by searching
+/// is then known to be the same.
+VideoResult resultFromInfo(Map<String, dynamic> info, String link) => (
+  url: info['webpage_url'] as String? ?? link,
+  title: info['title'] as String? ?? link,
+  channel: info['channel'] as String? ?? info['uploader'] as String? ?? '',
+  duration: _seconds(info['duration']),
+  thumbnail: _thumbnail(info['thumbnails']) ?? info['thumbnail'] as String?,
+);
+
+/// Whether [text] is an address, not words to search for.
+bool isLink(String text) =>
+    RegExp(r'^https?://\S+$', caseSensitive: false).hasMatch(text.trim());
+
+/// Where the song at [url] is from, for "Playing from".
+String siteOf(String url) {
+  final host = Uri.tryParse(url)?.host.replaceFirst(RegExp(r'^(www|m)\.'), '');
+  return switch (host) {
+    null || '' => 'the internet',
+    'youtube.com' || 'music.youtube.com' || 'youtu.be' => 'YouTube',
+    'soundcloud.com' => 'SoundCloud',
+    final host => host,
+  };
+}
+
+Duration? _seconds(Object? value) =>
+    value is num ? Duration(seconds: value.round()) : null;
 
 /// The thumbnail closest to 360 px wide: sharp in a list, quick to load.
 String? _thumbnail(Object? thumbnails) {
@@ -411,6 +651,14 @@ double? parsePercent(String line) {
   return (double.parse(match[1]!) / 100).clamp(0.0, 1.0);
 }
 
+/// Whether yt-dlp failed, by its output, as YouTube turned it away or had
+/// no audio for the app it posed as; not when the video or the internet is
+/// the trouble.
+bool refused(String stderr) => RegExp(
+  r'^ERROR:.*(HTTP Error 403|format is not available|not a bot)',
+  multiLine: true,
+).hasMatch(stderr);
+
 /// Why yt-dlp failed, from its "ERROR:" lines, in words for the user.
 /// Its own text is often technical (`<urlopen error …>` and the like),
 /// so only known cases get their own sentence.
@@ -431,7 +679,11 @@ String errorOf(String stderr) {
     'network is unreachable',
     'name resolution',
   ])) {
-    return offlineReason;
+    // "[generic]" is a site yt-dlp doesn't know: more likely a mistyped or
+    // dead address than no internet.
+    return has(['[generic]'])
+        ? "This address couldn't be reached. Check the link, and your internet."
+        : offlineReason;
   }
   if (has([
     'sign in to confirm your age',
@@ -440,7 +692,7 @@ String errorOf(String stderr) {
   ])) {
     return "This video is age-restricted, so it can't be downloaded.";
   }
-  if (has(['private video', 'video unavailable', 'not available', 'removed'])) {
+  if (has(['private video', 'unavailable', 'not available', 'removed'])) {
     return "This video isn't available.";
   }
   if (has(['unsupported url', 'is not a valid url'])) {
@@ -453,6 +705,19 @@ String errorOf(String stderr) {
   return 'Check the link and your internet, then try again.';
 }
 
+/// "(Official Video)", "[Lyrics]" and the like in a video's title.
+final _extra = RegExp(
+  r'\s*[\(\[]([^\)\]]*(?:official|video|audio|lyrics?|mv|m/v|hd|4k)'
+  r'[^\)\]]*)[\)\]]',
+  caseSensitive: false,
+);
+
+/// What [tagsFromInfo] leaves out of the title, to tell results of the same
+/// song apart: "Lyrics", "Official Video". Null when there's nothing.
+String? versionOf(VideoResult video) =>
+    _extra.firstMatch(video.title)?[1]?.trim() ??
+    (video.channel.endsWith(' - Topic') ? 'Official Audio' : null);
+
 /// Title, artist and album for a downloaded video: the song's own details
 /// when the site has them (YouTube Music does), else "Artist - Title" in
 /// the video's title, else the channel. Bracketed extras like
@@ -462,16 +727,7 @@ String errorOf(String stderr) {
 ) {
   String? text(Object? value) =>
       value is String && value.trim().isNotEmpty ? value.trim() : null;
-  String clean(String s) => s
-      .replaceAll(
-        RegExp(
-          r'\s*[\(\[][^\)\]]*(official|video|audio|lyrics?|mv|m/v|hd|4k)'
-          r'[^\)\]]*[\)\]]',
-          caseSensitive: false,
-        ),
-        '',
-      )
-      .trim();
+  String clean(String s) => s.replaceAll(_extra, '').trim();
 
   final artists = info['artists'];
   final artist =
@@ -484,20 +740,46 @@ String errorOf(String stderr) {
   }
   final title = clean(text(info['title']) ?? 'Download');
   final dash = RegExp(r'^(.+?)\s+[-–—]\s+(.+)$').firstMatch(title);
+  final channel = (text(info['channel']) ?? text(info['uploader']))
+      ?.replaceFirst(RegExp(r'\s*-\s*Topic$'), '');
   if (artist == null && dash != null) {
+    // Some artists write "Title - Artist" on their own channel.
+    final first = dash[2]!.split(RegExp(r',|&|/|\s(ft|feat|x)\b')).first;
+    if (channel != null &&
+        (_sameName(dash[2]!, channel) || _sameName(first, channel))) {
+      return (title: dash[1]!.trim(), artist: dash[2]!.trim(), album: album);
+    }
     return (title: dash[2]!.trim(), artist: dash[1]!.trim(), album: album);
   }
-  final channel = text(info['channel']) ?? text(info['uploader']);
-  return (
-    title: title,
-    artist: artist ?? channel?.replaceFirst(RegExp(r'\s*-\s*Topic$'), ''),
-    album: album,
-  );
+  return (title: title, artist: artist ?? channel, album: album);
 }
 
-/// [name] without characters Windows doesn't allow in file names.
+/// Whether [channel] is that of the artist [name]: "Linkin Park",
+/// "LinkinParkVEVO", "Linkin Park Official".
+bool _sameName(String name, String channel) {
+  String bare(String s) =>
+      s.toLowerCase().replaceAll(RegExp(r'[^\p{L}\p{N}]', unicode: true), '');
+  final artist = bare(name);
+  return artist.isNotEmpty &&
+      bare(channel).replaceFirst(
+            RegExp(r'(vevo|official|officialchannel|music)$'),
+            '',
+          ) ==
+          artist.replaceFirst(RegExp(r'music$'), '');
+}
+
+/// [name] without characters Windows doesn't allow in file names, and cut
+/// short enough for Android: 255 bytes with the ending, where a Japanese
+/// character takes three.
 String safeFileName(String name) {
-  final safe = name
+  final short = StringBuffer();
+  var bytes = 0;
+  for (final char in name.runes.map(String.fromCharCode)) {
+    bytes += utf8.encode(char).length;
+    if (bytes > 200) break;
+    short.write(char);
+  }
+  final safe = '$short'
       .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim()

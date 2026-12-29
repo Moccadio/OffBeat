@@ -23,7 +23,9 @@ final playbackMemoryProvider = Provider<void>((ref) {
 
   Future<void> saveNow() async {
     final song = handler.currentSong;
-    if (song != null) await settings.setLastPlayed(song.path, handler.position);
+    // One only played online isn't in the library to come back to.
+    if (song == null || song.isOnline) return;
+    await settings.setLastPlayed(song.path, handler.position);
   }
 
   Future<void> restoreThenTrack() async {

@@ -2,24 +2,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/layout.dart';
 import '../core/theme.dart';
-import '../core/utils/format_duration.dart';
-import '../core/utils/friendly_error.dart';
-import '../core/utils/problem_log.dart';
 import '../models/song.dart';
 import '../providers/download_provider.dart';
 import '../providers/library_provider.dart';
+import '../providers/online_search_provider.dart';
 import '../providers/player_provider.dart';
 import '../providers/sync_provider.dart';
-import '../services/audio_permission.dart';
-import '../services/downloader.dart';
 import '../widgets/cover_art.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/problem_details.dart';
+import '../widgets/mini_player.dart';
+import '../widgets/online_results.dart';
 import 'edit_song_screen.dart';
+import 'now_playing_screen.dart';
 
 /// Laptop only: paste a link (YouTube, YouTube Music, SoundCloud, ...) or
-/// search YouTube, and download the song into Music\OffBeat, tagged and
+/// search YouTube, and play the song or download it into Music\OffBeat, tagged and
 /// with a cover. Results on the left with their pictures; the downloads
 /// on the right (above the results, in a narrow window). The phone copies
 /// the songs from its Sync page.
@@ -34,8 +34,10 @@ class DownloadScreen extends ConsumerStatefulWidget {
 }
 
 class _DownloadScreenState extends ConsumerState<DownloadScreen> {
-  final _query = TextEditingController();
-  Future<List<VideoResult>>? _results;
+  /// Still there when coming back to the page, like the results.
+  late final _query = TextEditingController(
+    text: ref.read(onlineSearchProvider).text,
+  );
 
   @override
   void dispose() {
@@ -43,17 +45,7 @@ class _DownloadScreenState extends ConsumerState<DownloadScreen> {
     super.dispose();
   }
 
-  void _go() {
-    final text = _query.text.trim();
-    if (text.isEmpty) return;
-    // A link downloads straight away; anything else searches.
-    if (RegExp(r'^https?://', caseSensitive: false).hasMatch(text)) {
-      ref.read(downloadProvider.notifier).add(text, text);
-      _query.clear();
-      return;
-    }
-    setState(() => _results = ref.read(downloadProvider.notifier).search(text));
-  }
+  void _go() => ref.read(onlineSearchProvider.notifier).search(_query.text);
 
   @override
   Widget build(BuildContext context) {
@@ -106,10 +98,21 @@ class _DownloadScreenState extends ConsumerState<DownloadScreen> {
     ];
     return Scaffold(
       // A page of the sidebar, like the tabs: no way back but the sidebar.
+      // A narrow window has neither that nor the player bar, so there it
+      // gets a back button and the mini player.
       appBar: AppBar(
         automaticallyImplyLeading: false,
+        leading: context.isWideLayout ? null : const BackButton(),
         title: const Text('Download'),
       ),
+      bottomNavigationBar: context.isWideLayout
+          ? null
+          : MiniPlayer(
+              onTap: () => Navigator.of(
+                context,
+                rootNavigator: true,
+              ).push(NowPlayingScreen.route()),
+            ),
       body: LayoutBuilder(
         builder: (context, box) {
           // Side by side when there's room for both.
@@ -138,186 +141,31 @@ class _DownloadScreenState extends ConsumerState<DownloadScreen> {
   }
 
   Widget _resultSlivers() {
-    final results = _results;
-    if (results == null) {
+    final searched = ref.watch(
+      onlineSearchProvider.select((s) => s.results != null),
+    );
+    if (!searched) {
       return const SliverFillRemaining(
         hasScrollBody: false,
         child: EmptyState(
           icon: Icons.download_rounded,
           title: 'Find a song',
           hint:
-              'Paste a link from YouTube, SoundCloud and many other sites, '
-              'or search YouTube.',
+              'Search YouTube, or paste a link from YouTube, SoundCloud and '
+              'many other sites. Play the song first, or download it.',
         ),
       );
     }
-    return FutureBuilder(
-      future: results,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.all(32),
-              child: Center(child: CircularProgressIndicator()),
-            ),
-          );
-        }
-        if (snapshot.hasError) {
-          return SliverFillRemaining(
-            hasScrollBody: false,
-            child: EmptyState(
-              icon: Icons.wifi_off_outlined,
-              title: "Couldn't search",
-              hint: errorReason(snapshot.error!) ?? 'Try again.',
-              action: Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 8,
-                children: [
-                  FilledButton.tonal(
-                    onPressed: _go,
-                    child: const Text('Try again'),
-                  ),
-                  TextButton(
-                    onPressed: () => showProblemDetails(
-                      context,
-                      problemDetails(snapshot.error!),
-                    ),
-                    child: const Text('Details'),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }
-        final videos = snapshot.data!;
-        if (videos.isEmpty) {
-          return const SliverFillRemaining(
-            hasScrollBody: false,
-            child: EmptyState(
-              icon: Icons.search_off_rounded,
-              title: 'Nothing found',
-              hint: 'Try other words, or paste a link.',
-            ),
-          );
-        }
-        return SliverPadding(
-          padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
-          sliver: SliverList.builder(
-            itemCount: videos.length,
-            // Under the search box: as wide, and in the middle too.
-            itemBuilder: (context, index) => Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 916),
-                child: _Result(video: videos[index]),
-              ),
-            ),
+    // Under the search box: as wide, and in the middle too.
+    return SliverToBoxAdapter(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 916),
+          child: const Padding(
+            padding: EdgeInsets.fromLTRB(8, 0, 8, 24),
+            child: OnlineResults(),
           ),
-        );
-      },
-    );
-  }
-}
-
-/// One video found: its picture (opens it on YouTube), title, channel,
-/// whether it's just the song, and Download, or Download & edit in ⋮.
-class _Result extends ConsumerWidget {
-  const _Result({required this.video});
-
-  final VideoResult video;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final colors = context.colors;
-    final textTheme = Theme.of(context).textTheme;
-    final added = ref.watch(
-      downloadProvider.select((s) => s.jobs.any((j) => j.url == video.url)),
-    );
-    void download({bool edit = false}) => ref
-        .read(downloadProvider.notifier)
-        .add(video.url, video.title, thumbnail: video.thumbnail, edit: edit);
-    final audio = isAudioOnly(video);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      child: Row(
-        children: [
-          Tooltip(
-            message: 'Open on YouTube',
-            child: InkWell(
-              borderRadius: BorderRadius.circular(Radii.medium),
-              onTap: () => openUrl(video.url),
-              child: _Thumbnail(
-                url: video.thumbnail,
-                width: 168,
-                duration: video.duration,
-              ),
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  video.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.titleSmall,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  video.channel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                _Label(
-                  audio ? 'Audio' : 'Video',
-                  tooltip: audio
-                      ? 'Just the song'
-                      : 'A video: may have an intro or other sounds',
-                  strong: audio,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          added
-              ? FilledButton.tonalIcon(
-                  onPressed: null,
-                  icon: const Icon(Icons.check_rounded),
-                  label: const Text('Added'),
-                )
-              : FilledButton.tonalIcon(
-                  onPressed: download,
-                  icon: const Icon(Icons.download_rounded),
-                  label: const Text('Download'),
-                ),
-          PopupMenuButton<VoidCallback>(
-            tooltip: 'More',
-            icon: const Icon(Icons.more_vert_rounded),
-            onSelected: (action) => action(),
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                enabled: !added,
-                value: () => download(edit: true),
-                child: const ListTile(
-                  leading: Icon(Icons.edit_note_rounded),
-                  title: Text('Download & edit'),
-                ),
-              ),
-              PopupMenuItem(
-                value: () => openUrl(video.url),
-                child: const ListTile(
-                  leading: Icon(Icons.open_in_new_rounded),
-                  title: Text('Open on YouTube'),
-                ),
-              ),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -478,7 +326,7 @@ class _JobTile extends ConsumerWidget {
               size: 56,
             )
           else
-            _Thumbnail(url: job.thumbnail, width: 72),
+            VideoThumbnail(url: job.thumbnail, width: 72),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -540,114 +388,6 @@ class _JobTile extends ConsumerWidget {
             onPressed: () => downloads.remove(job),
           ),
         ],
-      ),
-    );
-  }
-}
-
-/// A video's picture at 16:9, rounded, with its length in the corner; a
-/// plain tile until it loads or when there's none.
-class _Thumbnail extends StatelessWidget {
-  const _Thumbnail({required this.url, required this.width, this.duration});
-
-  final String? url;
-  final double width;
-  final Duration? duration;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colors;
-    final placeholder = ColoredBox(
-      color: colors.surfaceContainerHighest,
-      child: Center(
-        child: Icon(
-          Icons.music_note_rounded,
-          size: width / 5,
-          color: colors.onSurfaceVariant,
-        ),
-      ),
-    );
-    final pixels = (width * MediaQuery.devicePixelRatioOf(context)).round();
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(Radii.medium),
-      child: SizedBox(
-        width: width,
-        height: width * 9 / 16,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (url case final url?)
-              Image.network(
-                url,
-                fit: BoxFit.cover,
-                cacheWidth: pixels,
-                errorBuilder: (_, _, _) => placeholder,
-                loadingBuilder: (_, child, progress) =>
-                    progress == null ? child : placeholder,
-              )
-            else
-              placeholder,
-            if (duration case final duration?)
-              Positioned(
-                right: 4,
-                bottom: 4,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.75),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 1,
-                    ),
-                    child: Text(
-                      formatDuration(duration),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// "Audio" in the accent, "Video" quiet.
-class _Label extends StatelessWidget {
-  const _Label(this.text, {required this.tooltip, required this.strong});
-
-  final String text;
-  final String tooltip;
-  final bool strong;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colors;
-    final color = strong ? colors.primary : colors.onSurfaceVariant;
-    return Tooltip(
-      message: tooltip,
-      child: DecoratedBox(
-        decoration: ShapeDecoration(
-          shape: StadiumBorder(
-            side: BorderSide(color: color.withValues(alpha: 0.5)),
-          ),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          child: Text(
-            text,
-            style: Theme.of(context).textTheme.labelSmall
-                ?.copyWith(color: color),
-          ),
-        ),
       ),
     );
   }

@@ -34,7 +34,7 @@ class EditAfterDownload extends Notifier<bool> {
   }
 }
 
-/// A finished download to open in Edit song (the laptop layout opens it,
+/// A finished download to open in Edit song (HomeScreen opens it,
 /// then sets this back to null).
 final downloadToEditProvider = NotifierProvider<DownloadToEdit, Song?>(
   DownloadToEdit.new,
@@ -47,7 +47,7 @@ class DownloadToEdit extends Notifier<Song?> {
   void set(Song? song) => state = song;
 }
 
-/// One song asked for on the Download page.
+/// One song asked for with Download.
 class DownloadJob {
   const DownloadJob({
     required this.id,
@@ -114,10 +114,19 @@ class DownloadState {
   final String? status;
 }
 
-/// Downloads on the laptop (services/downloader.dart). Lives as long as the
+/// Downloads (services/downloader.dart). Lives as long as the
 /// app, so leaving the page doesn't stop them. One at a time, in order.
 final downloadProvider = NotifierProvider<Downloads, DownloadState>(
   Downloads.new,
+);
+
+/// The last download of the song at an address, if any.
+final downloadOfProvider = Provider.autoDispose.family<DownloadJob?, String>(
+  (ref, url) => ref.watch(
+    downloadProvider.select(
+      (s) => s.jobs.where((j) => j.url == url).firstOrNull,
+    ),
+  ),
 );
 
 class Downloads extends Notifier<DownloadState> {
@@ -125,12 +134,19 @@ class Downloads extends Notifier<DownloadState> {
   Future<void>? _preparing;
   Process? _running;
   int? _runningId;
+
+  /// The search going on, and which one: a new one stops the last.
+  Process? _searching;
+  var _search = 0;
   var _nextId = 0;
   bool _working = false;
 
   @override
   DownloadState build() {
-    ref.onDispose(() => _running?.kill());
+    ref.onDispose(() {
+      if (_running case final process?) stopProcess(process);
+      if (_searching case final process?) stopProcess(process);
+    });
     return const DownloadState();
   }
 
@@ -144,7 +160,7 @@ class Downloads extends Notifier<DownloadState> {
       );
 
   /// yt-dlp and deno, fetched the first time.
-  Future<Downloader> _tools() async {
+  Future<Downloader> tools() async {
     final downloader = _downloader ??= Downloader(
       p.join((await getApplicationSupportDirectory()).path, 'tools'),
     );
@@ -160,14 +176,40 @@ class Downloads extends Notifier<DownloadState> {
     return downloader;
   }
 
-  /// Videos on YouTube for [query].
-  Future<List<VideoResult>> search(String query) async {
-    final downloader = await _tools();
+  /// Videos on YouTube for [query]. Stops a search still going on, which
+  /// then fails; the page no longer waits for it.
+  Future<List<VideoResult>> search(String query) => _find(
+    'Download search',
+    (downloader, started) => downloader.search(query, started: started),
+  );
+
+  /// The song at the link [url], as a result to play or download. Takes the
+  /// place of a search still going on, as [search] does.
+  Future<VideoResult> lookUp(String url) => _find(
+    'Looking up $url',
+    (downloader, started) => downloader.lookUp(url, started: started),
+  );
+
+  Future<T> _find<T>(
+    String what,
+    Future<T> Function(Downloader, void Function(Process)) ask,
+  ) async {
+    final search = ++_search;
+    if (_searching case final process?) stopProcess(process);
+    _searching = null;
+    final downloader = await tools();
     try {
-      return await downloader.search(query);
+      return await ask(
+        downloader,
+        (process) => search == _search && ref.mounted
+            ? _searching = process
+            : stopProcess(process),
+      );
     } catch (error) {
-      await logProblem('Download search', error);
+      if (search == _search) await logProblem(what, error);
       rethrow;
+    } finally {
+      if (search == _search) _searching = null;
     }
   }
 
@@ -192,7 +234,9 @@ class Downloads extends Notifier<DownloadState> {
 
   /// Stops [job] (or takes it out of the line) and forgets it.
   void remove(DownloadJob job) {
-    if (job.id == _runningId) _running?.kill();
+    if (job.id == _runningId) {
+      if (_running case final process?) stopProcess(process);
+    }
     state = DownloadState(
       jobs: [
         for (final j in state.jobs)
@@ -225,14 +269,17 @@ class Downloads extends Notifier<DownloadState> {
         _runningId = job.id;
         _update(job.id, (j) => j.copyWith(progress: 0));
         try {
-          final downloader = await _tools();
+          final downloader = await tools();
           final folder = await ref.read(inboxProvider.notifier).folder;
           final file = await downloader.download(
             job.url,
             folder,
             progress: (done) =>
                 _update(job.id, (j) => j.copyWith(progress: done)),
-            started: (process) => _running = process,
+            // Taken out in between: this one goes too.
+            started: (process) => state.jobs.any((j) => j.id == job.id)
+                ? _running = process
+                : stopProcess(process),
             found: (title, thumbnail) => _update(
               job.id,
               (j) => j.copyWith(

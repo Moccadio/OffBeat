@@ -86,9 +86,13 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
   /// playing, so the screens showed pause at -0:00; stop at the start of
   /// that song instead, ready for Play.
   Future<void> _queueEnded() async {
+    _queueOver = true;
     await pause();
     await _player.seek(Duration.zero);
   }
+
+  /// The queue played to its end, and nothing was played since.
+  bool _queueOver = false;
 
   /// Songs edited while queued, by their queue entry. What the screens show
   /// changes; the playing file isn't reloaded, so the music doesn't stop.
@@ -483,6 +487,7 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
     Duration position = Duration.zero,
   }) async {
     if (songs.isEmpty || index < 0 || index >= songs.length) return;
+    _queueOver = false;
     // A new listen: what was heard before doesn't hold songs back from
     // the shuffle (a playlist played again would come out in that order).
     _played = const [];
@@ -537,6 +542,19 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> addToQueue(List<Song> songs) async {
     if (_player.currentIndex == null) return playQueue(songs, 0);
     await _player.addAudioSources([for (final song in songs) _source(song)]);
+  }
+
+  /// Puts [song], which took a while to fetch, at the end of the queue, or
+  /// with [next] after the current song. When the queue ran out while
+  /// waiting for it, the music goes on with it.
+  Future<void> addAndGoOn(Song song, {bool next = false}) async {
+    final index = _player.currentIndex;
+    if (index == null) return playQueue([song], 0);
+    final at = next ? index + 1 : _player.sequence.length;
+    await (next ? playNext([song]) : addToQueue([song]));
+    if (!_queueOver) return;
+    await skipToQueueItem(at);
+    await play();
   }
 
   Future<void> removeFromQueue(int index) => _player.removeAudioSourceAt(index);
@@ -1176,6 +1194,7 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> play() async {
+    _queueOver = false;
     // Play pressed (a media key, the notification) while a clip plays:
     // the clip makes way rather than both sounding.
     if (_clip != null) {

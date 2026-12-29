@@ -271,7 +271,7 @@ class _PlayerBar extends ConsumerWidget {
                       ),
                     ),
                   ),
-                  FavoriteButton(song: song),
+                  if (!song.isOnline) FavoriteButton(song: song),
                 ],
               ),
             ),

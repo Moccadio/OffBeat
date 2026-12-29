@@ -8,6 +8,8 @@
         android:maxSdkVersion="32" />
     <!-- Search covers and lyrics online, look for a new OffBeat -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Whether this is mobile data: YouTube songs aren't fetched ahead then -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Edit tags and delete music files anywhere on the device -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
