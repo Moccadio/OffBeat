@@ -239,6 +239,14 @@ Win32Window::MessageHandler(HWND hwnd,
 
       return 0;
     }
+    case WM_GETMINMAXINFO: {
+      // Smaller than this, the player bar and the tabs cover each other.
+      const UINT dpi = GetDpiForWindow(hwnd);
+      auto info = reinterpret_cast<MINMAXINFO*>(lparam);
+      info->ptMinTrackSize.x = MulDiv(400, dpi, 96);
+      info->ptMinTrackSize.y = MulDiv(500, dpi, 96);
+      return 0;
+    }
     case WM_SIZE: {
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {
