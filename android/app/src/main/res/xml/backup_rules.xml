@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older: Google's backup leaves out what pairs this phone
+     with a laptop. The rest (library, playlists) may go along. -->
+<full-backup-content>
+    <exclude domain="file" path="sync_pairing.json" />
+</full-backup-content>
