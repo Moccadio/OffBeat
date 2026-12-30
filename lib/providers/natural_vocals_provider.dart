@@ -628,9 +628,8 @@ class _KaraokeSeparator implements VocalSeparator {
     void Function(double progress) progress,
   ) async {
     final (files, model) = await _setup;
-    final sourceWav = await (await ref.read(
-      naturalVocalsCacheProvider,
-    )).readySource(path);
+    final sourceWav = await (await ref.read(naturalVocalsCacheProvider))
+        .readySource(path);
     return files.cleanMusic(
       path,
       model: model.path,

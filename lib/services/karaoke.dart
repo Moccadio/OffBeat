@@ -327,10 +327,9 @@ class KaraokeFiles {
     final key = await _key(path);
     final music = p.join(cache.path, '$key.wav');
     await _once(music, () async {
-      final from =
-          sourceWav != null && await File(sourceWav).exists()
-              ? sourceWav
-              : await decoded(path);
+      final from = sourceWav != null && await File(sourceWav).exists()
+          ? sourceWav
+          : await decoded(path);
       await _runModel(
         path,
         model: model,
@@ -345,10 +344,9 @@ class KaraokeFiles {
     await File(music).setLastModified(DateTime.now()).catchError((_) {});
     if (vocals == 0) return music;
 
-    final song =
-        sourceWav != null && await File(sourceWav).exists()
-            ? sourceWav
-            : await decoded(path);
+    final song = sourceWav != null && await File(sourceWav).exists()
+        ? sourceWav
+        : await decoded(path);
     final mixed = p.join(work.path, '$key-v${(vocals * 100).round()}.wav');
     await _once(mixed, () async {
       await writeMix(song, music, '$mixed.part', vocals);

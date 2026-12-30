@@ -156,16 +156,41 @@ void main() {
       final savedPut = <String, List<String>>{};
       final ReadingStore staleStore = (
         get: (lines) async => {
-          '千本桜 夜ニ紛レ': ['千本', 'センボン', '桜', 'サクラ', '夜', 'ヨル', 'ニ', 'ニ', '紛', '紛', 'レ', 'レ'],
-          '悪を叩く正義ふりかざす': ['悪', 'アク', 'を', 'オ', '叩く', 'タタク', '正義', 'マサヨシ', 'ふりかざす', 'フリカザス'],
+          '千本桜 夜ニ紛レ': [
+            '千本',
+            'センボン',
+            '桜',
+            'サクラ',
+            '夜',
+            'ヨル',
+            'ニ',
+            'ニ',
+            '紛',
+            '紛',
+            'レ',
+            'レ',
+          ],
+          '悪を叩く正義ふりかざす': [
+            '悪',
+            'アク',
+            'を',
+            'オ',
+            '叩く',
+            'タタク',
+            '正義',
+            'マサヨシ',
+            'ふりかざす',
+            'フリカザス',
+          ],
         },
         put: (readings) async => savedPut.addAll(readings),
       );
 
-      final roman = await romanize(
-        ['千本桜 夜ニ紛レ', '悪を叩く正義ふりかざす', '正義盾にストレス解消'],
-        store: staleStore,
-      );
+      final roman = await romanize([
+        '千本桜 夜ニ紛レ',
+        '悪を叩く正義ふりかざす',
+        '正義盾にストレス解消',
+      ], store: staleStore);
       expect(roman, [
         'senbonzakura yoru ni magire',
         'aku o tataku seigi furikazasu',
