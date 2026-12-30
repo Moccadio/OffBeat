@@ -19,9 +19,11 @@ import 'package:offbeat/providers/power_provider.dart';
 import 'package:offbeat/providers/song_sound_provider.dart';
 import 'package:offbeat/providers/trash_provider.dart';
 import 'package:offbeat/providers/update_provider.dart';
+import 'package:offbeat/screens/edit_song_screen.dart';
 import 'package:offbeat/services/storage/database.dart';
 import 'package:offbeat/services/storage/settings_repository.dart';
 import 'package:offbeat/services/storage/song_repository.dart';
+import 'package:offbeat/services/tag_writer.dart';
 import 'package:offbeat/services/update_install.dart';
 import 'package:offbeat/services/updater.dart';
 import 'package:offbeat/services/windows_media.dart';
@@ -616,6 +618,91 @@ void main() {
 
     await closeApp(tester, db);
   });
+
+  testWidgets('laptop: leaving unsaved edits by the sidebar asks first', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final dir = Directory.systemTemp.createTempSync('offbeat_leave_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}${Platform.pathSeparator}song.mp3');
+    final frame = Uint8List(417)..setAll(0, [0xFF, 0xFB, 0x90, 0x64]);
+    file.writeAsBytesSync([for (var i = 0; i < 10; i++) ...frame]);
+    writeTags(file.path, const SongTags(title: 'Judul'));
+    final song = Song(path: file.path, title: 'Judul', artist: 'Ann');
+    final db = await pumpApp(tester, songs: [song]);
+
+    Future<void> openEditor() async {
+      pagesNavigatorKey.currentState!.push(EditSongScreen.route(song));
+      // The file is read for real, in an isolate.
+      final title = find.widgetWithText(TextField, 'Judul');
+      for (var i = 0; i < 100 && title.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pumpAndSettle();
+    }
+
+    final editor = find.text('Edit song');
+    final question = find.text('Discard changes?');
+    Future<void> tap(Finder what) async {
+      await tester.tap(what);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> searchKeys() async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    final settings = find.byIcon(Icons.settings_outlined);
+
+    // Nothing changed: straight to the tab.
+    await openEditor();
+    expect(editor, findsOneWidget);
+    await tap(settings);
+    expect(question, findsNothing);
+    expect(editor, findsNothing);
+
+    await openEditor();
+    await tester.enterText(find.widgetWithText(TextField, 'Judul'), 'Baru');
+    for (final leave in [
+      () => tap(find.byIcon(Icons.library_music_outlined).first),
+      () => tap(find.text('Download')),
+      searchKeys,
+    ]) {
+      await leave();
+      expect(question, findsOneWidget);
+      await tap(find.text('Cancel'));
+      expect(editor, findsOneWidget);
+      expect(find.widgetWithText(TextField, 'Baru'), findsOneWidget);
+    }
+    for (final leave in [
+      searchKeys,
+      () => tap(find.byIcon(Icons.settings_outlined)),
+    ]) {
+      await leave();
+      await tap(find.text('Discard'));
+      // Asked once, not again while the page slides away.
+      expect(question, findsNothing);
+      expect(editor, findsNothing);
+      await openEditor();
+      await tester.enterText(find.widgetWithText(TextField, 'Judul'), 'Baru');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+    }
+    await tap(find.byIcon(Icons.library_music_outlined).first);
+    await tap(find.text('Discard'));
+    expect(find.text('Songs'), findsWidgets);
+
+    await closeApp(tester, db);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('an open page stays open when the window turns narrow and back', (
     tester,

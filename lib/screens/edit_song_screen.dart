@@ -30,6 +30,7 @@ import '../widgets/glass.dart';
 import '../widgets/cover_search_sheet.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/empty_state.dart';
+import '../widgets/leave_guard.dart';
 import '../widgets/loading.dart';
 import '../widgets/lyrics_search_sheet.dart';
 import '../widgets/song_page.dart';
@@ -169,7 +170,8 @@ typedef _Loaded = ({
   Lyrics lyrics,
 });
 
-class _EditSongScreenState extends ConsumerState<EditSongScreen> {
+class _EditSongScreenState extends ConsumerState<EditSongScreen>
+    with LeaveGuard {
   final _title = TextEditingController();
   final _version = TextEditingController();
 
@@ -472,18 +474,23 @@ class _EditSongScreenState extends ConsumerState<EditSongScreen> {
     }
   }
 
-  /// Back with unsaved edits asks first, so a stray swipe can't lose them.
-  Future<void> _leave() async {
-    final navigator = Navigator.of(context);
-    if (!_changed ||
+  /// Leaving with unsaved edits asks first, so a stray swipe or click can't
+  /// lose them; while they are being saved the page stays.
+  @override
+  Future<bool> mayLeave() async {
+    if (_saving) return false;
+    return !_changed ||
         await showConfirmDialog(
           context,
           title: 'Discard changes?',
           message: "Your edits to this song won't be saved.",
           confirmLabel: 'Discard',
-        )) {
-      navigator.pop();
-    }
+        );
+  }
+
+  Future<void> _leave() async {
+    final navigator = Navigator.of(context);
+    if (await mayLeave()) navigator.pop();
   }
 
   @override
@@ -491,7 +498,7 @@ class _EditSongScreenState extends ConsumerState<EditSongScreen> {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && !_saving) _leave();
+        if (!didPop) _leave();
       },
       child: _scaffold(context),
     );

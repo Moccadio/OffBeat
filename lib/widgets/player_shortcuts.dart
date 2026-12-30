@@ -11,6 +11,7 @@ import '../providers/player_provider.dart';
 import '../screens/now_playing_screen.dart';
 import '../providers/database_provider.dart';
 import 'glass.dart';
+import 'leave_guard.dart';
 import 'shortcuts_sheet.dart';
 import 'volume_control.dart';
 
@@ -259,7 +260,12 @@ class PlayerShortcuts extends ConsumerWidget {
     final navigator = rootNavigatorKey.currentState;
     switch (shortcut) {
       case PlayerShortcut.search:
-        ref.read(searchRequestProvider.notifier).request();
+        // The search field takes the focus at once, so the page over it is
+        // left first.
+        final search = ref.read(searchRequestProvider.notifier);
+        closePages().then((closed) {
+          if (closed) search.request();
+        });
         return;
       case PlayerShortcut.help:
         // Pressing ? again closes the list instead of stacking another one.

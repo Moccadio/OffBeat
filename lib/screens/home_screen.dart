@@ -23,6 +23,7 @@ import '../widgets/empty_state.dart';
 import '../widgets/floating_tabs.dart';
 import '../widgets/glass.dart';
 import '../widgets/mini_player.dart';
+import '../widgets/leave_guard.dart';
 import '../widgets/lyrics_view.dart';
 import '../widgets/now_playing_view.dart';
 import '../widgets/player_controls.dart';
@@ -287,8 +288,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         downloadOpen: _downloadOpen,
                         onSelect: _selectTab,
                         // Lights Playlists, not the tab it was opened over.
-                        onOpenPlaylist: (id) {
-                          _selectTab(_playlistsTab);
+                        onOpenPlaylist: (id) async {
+                          if (!await _selectTab(_playlistsTab)) return;
                           _content.currentState?.push(
                             PlaylistDetailScreen.route(id),
                           );
@@ -356,7 +357,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _openDownload() async {
     final navigator = _content.currentState;
     if (_downloadOpen || navigator == null) return;
-    navigator.popUntil((route) => route.isFirst);
+    if (!await closePages() || !mounted || _downloadOpen) return;
     setState(() => _downloadOpen = true);
     await navigator.push(DownloadScreen.route());
     if (mounted) setState(() => _downloadOpen = false);
@@ -365,9 +366,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   /// setState, for the layout in home/narrow_layout.dart.
   void _update(VoidCallback change) => setState(change);
 
-  void _selectTab(int index) {
-    // Back to the tab itself, from any page opened on top of it.
-    _content.currentState?.popUntil((route) => route.isFirst);
+  /// Goes to the tab at [index] itself, from any page opened on top of it.
+  /// False when a page there stays open.
+  Future<bool> _selectTab(int index) async {
+    if (!await closePages() || !mounted) return false;
     setState(() {
       _tab = index;
       _folded = false;
@@ -375,6 +377,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     });
     // A tap goes straight there (with a fade), not past every tab between.
     if (_pages.hasClients) _pages.jumpToPage(index);
+    return true;
   }
 
   late final _pages = PageController(initialPage: _tab);

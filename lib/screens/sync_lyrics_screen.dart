@@ -15,6 +15,7 @@ import '../services/audio_handler.dart';
 import '../services/romanizer.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/glass.dart';
+import '../widgets/leave_guard.dart';
 import '../widgets/seek_bar.dart';
 import '../widgets/song_page.dart';
 
@@ -52,7 +53,8 @@ class SyncLyricsScreen extends ConsumerStatefulWidget {
 /// One line to time, and its translation when it has one.
 typedef _Unit = ({String text, String? translation});
 
-class _SyncLyricsScreenState extends ConsumerState<SyncLyricsScreen> {
+class _SyncLyricsScreenState extends ConsumerState<SyncLyricsScreen>
+    with LeaveGuard {
   /// Lyrics already synced keep their translations; plain ones are read
   /// line by line, or as pairs when every second line is a translation.
   late final List<LyricLine> _synced = parseLrc(widget.text);
@@ -285,17 +287,21 @@ class _SyncLyricsScreenState extends ConsumerState<SyncLyricsScreen> {
     canPop: _next == 0 || _finished,
     onPopInvokedWithResult: (didPop, _) async {
       if (didPop) return;
-      if (await showConfirmDialog(
+      if (await mayLeave()) _leave();
+    },
+    child: KeepScreenOn(child: _page(context)),
+  );
+
+  @override
+  Future<bool> mayLeave() async =>
+      _next == 0 ||
+      _finished ||
+      await showConfirmDialog(
         context,
         title: 'Discard the timing?',
         message: '$_next of ${_stamps.length} lines are timed.',
         confirmLabel: 'Discard',
-      )) {
-        _leave();
-      }
-    },
-    child: KeepScreenOn(child: _page(context)),
-  );
+      );
 
   /// Set by Done (or Discard), so leaving doesn't ask again.
   bool _finished = false;

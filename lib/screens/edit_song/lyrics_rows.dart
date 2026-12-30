@@ -113,10 +113,13 @@ extension _LyricsRows on _EditSongScreenState {
                         textAlignVertical: TextAlignVertical.top,
                         decoration: InputDecoration(
                           hintText: 'Paste or type the lyrics',
-                          helperText: _loadedLyrics.lrcPath == null
-                              ? 'Saved inside the song file. To add a translation, '
-                                    'give it the same time as its line.'
-                              : 'Saved to ${p.basename(_loadedLyrics.lrcPath!)}',
+                          helperText: switch (_loadedLyrics.lrcPath) {
+                            final lrc? => 'Saved to ${p.basename(lrc)}',
+                            null =>
+                              '${_writable ? 'Saved inside the song file.' : 'Saved to an .lrc file beside the song.'} '
+                                  'To add a translation, give it the same '
+                                  'time as its line.',
+                          },
                           helperMaxLines: 2,
                         ),
                       ),
