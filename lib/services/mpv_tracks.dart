@@ -1,3 +1,5 @@
+import 'dart:ffi';
+
 import 'package:media_kit/media_kit.dart';
 
 /// The mpv players media_kit made (Windows), so the queue's own can be
@@ -12,6 +14,16 @@ void rememberMpvPlayer(Player player) {
       ..removeWhere((p) => p.disposed)
       ..add(native);
     native.onLoadHooks.add(() async => onMpvLoad?.call(native));
+  }
+}
+
+/// Stops mpv from calling into the app, for when it closes: a call that
+/// came after Flutter was gone crashed OffBeat as its window went. Nothing
+/// is stopped or saved here, so it takes no time.
+void silenceMpvPlayers() {
+  for (final player in _players) {
+    if (player.disposed) continue;
+    player.mpv.mpv_set_wakeup_callback(player.ctx, nullptr, nullptr);
   }
 }
 

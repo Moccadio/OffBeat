@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
@@ -45,6 +46,15 @@ Future<void> main() async {
   await session.configure(const AudioSessionConfiguration.music());
 
   final audioHandler = await _initAudioHandler();
+  if (Platform.isWindows) {
+    // For as long as the app runs.
+    AppLifecycleListener(
+      onExitRequested: () async {
+        silenceMpvPlayers();
+        return AppExitResponse.exit;
+      },
+    );
+  }
 
   runApp(
     ProviderScope(
