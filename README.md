@@ -27,6 +27,7 @@ GitHub for a new version when it opens.
 - Mini player, Now Playing, a queue you can drag, swipe and jump in
 - Shuffle, repeat (off / all / one), fade between songs, sleep timer
   (also "after this song")
+- A file that can't be played is skipped to the next song
 - Keeps playing in the background, with controls in the notification, on
   the lock screen and on headset buttons (Android); pauses for calls and
   when headphones are unplugged
@@ -66,7 +67,7 @@ GitHub for a new version when it opens.
 - Edit tags (title, version, artist, featuring, album, genre, year, ...),
   the cover (from a file, an online search or a pasted picture, with
   cropping) and the file name, written into the file. On a laptop the song
-  keeps playing while you save
+  keeps playing while you save. Leaving with unsaved edits asks first
 - Library check: music files that were left out of the library, and why
 
 **Lyrics**
@@ -92,9 +93,9 @@ GitHub for a new version when it opens.
 - Natural vocals: a higher or lower pitch keeps the singer's own voice
   instead of a chipmunk or a slowed-down one, made on the device in a few
   seconds; the voice colour (thinner or heavier) can be changed too. On
-  Windows the voice colour changes only the singer: the music is taken out
-  first and stays as it was; on Android too, for songs that are there for
-  karaoke
+  Windows the singer is taken out of the music first, so there is less echo
+  and the voice colour leaves the music as it was; on Android too, for songs
+  that are there for karaoke
 - **Remember** keeps a song's speed, pitch, voice colour and natural vocals;
   it plays that way from its first moment, every time
 - Karaoke: an AI model on the laptop takes the singer out of the song. There,
@@ -151,10 +152,10 @@ Android, the zip for Windows.
 3. Optional: right-click `OffBeat.exe` › **Show more options › Send to ›
    Desktop (create shortcut)**, or pin it to Start.
 
-Karaoke and the singer-only voice colour fetch an AI model (about 65 MB) the
-first time, so that needs the internet once. Taking a song apart takes about
-half a minute on a recent laptop and longer on an older one (twice that for a
-song the phone asks for); after that the song is kept and plays at once.
+Karaoke and natural vocals fetch an AI model (about 65 MB) the first time, so
+that needs the internet once. Taking a song apart takes about half a minute
+on a recent laptop and longer on an older one (twice that for a song the
+phone asks for); after that the song is kept and plays at once.
 
 To update, close OffBeat and unzip the new version over the old folder. Your
 library, playlists and settings are kept elsewhere (`Documents\offbeat.sqlite`
@@ -219,7 +220,8 @@ flutter test
    ```
 
    The APK is `build/app/outputs/flutter-apk/app-release.apk`.
-   Without `key.properties` the release APK is signed with the debug key.
+   Without `key.properties` a release build stops: an APK signed with the
+   debug key wouldn't install over the real one.
 
 ### Windows
 
