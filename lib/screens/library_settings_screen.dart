@@ -216,28 +216,33 @@ class HiddenScreen extends ConsumerWidget {
                 ),
             ],
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(32, 8, 32, 0),
-            child: Text(
-              'Switched on: shown in your library.',
-              style: Theme.of(context).textTheme.bodySmall,
+          settingsColumn(
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(32, 8, 32, 0),
+              child: Text(
+                'Switched on: shown in your library.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ),
           ),
-          Padding(
-            // The header pads itself; this only keeps Show all off the edge.
-            padding: const EdgeInsets.only(right: 8),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                const Expanded(child: SettingsSectionHeader('Hidden songs')),
-                if (hiddenSongs.length > 1)
-                  TextButton(
-                    onPressed: () => ref
-                        .read(hiddenSongsProvider.notifier)
-                        .show(hiddenSongs.map((s) => s.path)),
-                    child: const Text('Show all'),
-                  ),
-              ],
+          settingsColumn(
+            Padding(
+              // The header pads itself; this puts Show all above each Show.
+              padding: const EdgeInsets.only(right: 28),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  const Expanded(child: SettingsSectionHeader('Hidden songs')),
+                  if (hiddenSongs.length > 1)
+                    TextButton(
+                      onPressed: () => ref
+                          .read(hiddenSongsProvider.notifier)
+                          .show(hiddenSongs.map((s) => s.path)),
+                      child: const Text('Show all'),
+                    ),
+                ],
+              ),
             ),
           ),
           SettingsGroup(

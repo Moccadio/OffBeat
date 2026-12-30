@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -16,7 +17,7 @@ import '../widgets/toast.dart';
 const coverSize = 1000;
 
 /// Lets the user choose the square part of [image] to use as the cover:
-/// drag to move, pinch to zoom. Returns a [coverSize] JPEG, or null.
+/// drag to move, pinch or scroll to zoom. Returns a [coverSize] JPEG, or null.
 class CropCoverScreen extends StatefulWidget {
   const CropCoverScreen({super.key, required this.image});
 
@@ -160,7 +161,9 @@ class _CropCoverScreenState extends State<CropCoverScreen> {
                   Padding(
                     padding: const EdgeInsets.all(12),
                     child: Text(
-                      'Drag to move, pinch to zoom.',
+                      Platform.isWindows
+                          ? 'Drag to move, scroll to zoom.'
+                          : 'Drag to move, pinch to zoom.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: context.colors.onSurfaceVariant),
                     ),

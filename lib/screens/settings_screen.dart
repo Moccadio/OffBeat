@@ -177,11 +177,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 PreferredSizeWidget settingsAppBar(String title, {required bool busy}) =>
     AppBar(
       // Lined up with the settings column, which is centred on a big monitor.
-      title: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: settingsMaxWidth),
-          child: SizedBox(width: double.infinity, child: Text(title)),
-        ),
+      title: LayoutBuilder(
+        builder: (context, box) {
+          // The back button takes its room on the left only; as much on the
+          // right, where there is some to spare, keeps the title in line.
+          final back = ModalRoute.of(context)?.impliesAppBarDismissal ?? false;
+          final spare = back
+              ? (box.maxWidth - settingsMaxWidth).clamp(0.0, kToolbarHeight)
+              : 0.0;
+          return Padding(
+            padding: EdgeInsets.only(right: spare),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: settingsMaxWidth),
+                child: SizedBox(width: double.infinity, child: Text(title)),
+              ),
+            ),
+          );
+        },
       ),
       backgroundColor: Colors.transparent,
       flexibleSpace: const Glass(),

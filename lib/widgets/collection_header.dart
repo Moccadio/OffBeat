@@ -60,6 +60,11 @@ class CollectionHeader extends StatelessWidget {
     final side = wide
         ? 200.0
         : (MediaQuery.sizeOf(context).width * 0.55).clamp(120.0, 240.0);
+    // Over a cover's colors the page's grey can fade into them (2:1 on a
+    // light page); the text color always reads there.
+    final metaColor = coverPath == null
+        ? colors.onSurfaceVariant
+        : colors.onSurface;
     final cover = DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(round ? side : Radii.large),
@@ -117,7 +122,7 @@ class CollectionHeader extends StatelessWidget {
                     Text(
                       meta,
                       style: textTheme.bodySmall?.copyWith(
-                        color: colors.onSurfaceVariant,
+                        color: metaColor,
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -149,7 +154,7 @@ class CollectionHeader extends StatelessWidget {
                   meta,
                   textAlign: TextAlign.center,
                   style: textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
+                    color: metaColor,
                   ),
                 ),
                 const SizedBox(height: 16),

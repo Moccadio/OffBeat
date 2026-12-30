@@ -58,4 +58,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('The Trash is empty'), findsOneWidget);
   });
+
+  for (final width in [1550.0, 1100.0, 1040.0]) {
+    testWidgets('the title starts where the songs do at $width', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            trashedSongsProvider.overrideWith(
+              (ref) => Stream.value([song(1, const Duration(hours: 2))]),
+            ),
+          ],
+          child: const MaterialApp(home: Scaffold()),
+        ),
+      );
+      // Opened from another page, so it has a back button.
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .push(TrashScreen.route());
+      await tester.pumpAndSettle();
+      final title = tester.getTopLeft(find.text('Trash')).dx;
+      final songs = tester.getTopLeft(find.textContaining('1 song ·')).dx;
+      // Beside the back button at the least.
+      expect(title, closeTo(songs < 72 ? 72 : songs, 0.6));
+    });
+  }
 }
