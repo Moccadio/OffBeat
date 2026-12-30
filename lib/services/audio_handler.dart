@@ -102,6 +102,12 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
   /// playing, so the screens showed pause at -0:00; stop at the start of
   /// that song instead, ready for Play.
   Future<void> _queueEnded() async {
+    // The sleep timer's song was the last one, and ended before the timer
+    // stopped it. Asleep, so a song that is awaited doesn't play on. Not when
+    // another song was just chosen: the timer is for that one then.
+    if (_onSongEnd != null && !_loading && !_jumping) {
+      return _stopAtSongEnd(movedOn: false);
+    }
     _queueOver = true;
     await pause();
     await _player.seek(Duration.zero);
@@ -259,6 +265,14 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
 
   double get volume => _volume;
 
+  /// [volume] as the fade in or out at the current spot has it.
+  double get _fadedVolume =>
+      _volume *
+      evenFade(
+        fadeVolume(_player.position, _player.duration, _fade),
+        cubed: Platform.isWindows,
+      );
+
   /// Sets OffBeat's own volume, 0 to 1, without touching the system's.
   Future<void> setVolume(double volume) async {
     _volume = volume.clamp(0.0, 1.0);
@@ -266,7 +280,7 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
     // While a jump or crossfade runs, the fade sets the volume itself.
     if (_jumping || _tail != null) return;
     await _player.setVolume(
-      _volume * fadeVolume(_player.position, _player.duration, _fade),
+      _fadedVolume,
     );
   }
 
@@ -367,6 +381,9 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
     Duration position = Duration.zero,
   }) async {
     if (songs.isEmpty || index < 0 || index >= songs.length) return;
+    // Not into a swap that is still at work on the old queue. Only waited
+    // for, not queued: loading a broken file can take forever.
+    await _swaps.timeout(const Duration(seconds: 3), onTimeout: () {});
     _queueOver = false;
     // A new listen: what was heard before doesn't hold songs back from
     // the shuffle (a playlist played again would come out in that order).
@@ -377,11 +394,33 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
       songs = shuffledFrom(songs, index, null, _played);
       index = songs.indexOf(current);
     }
-    await _player.setAudioSources(
-      [for (final song in songs) _source(song)],
-      initialIndex: index,
-      initialPosition: position,
-    );
+    await _load(songs, index, position);
+  }
+
+  /// Whether another queue is being loaded: the player tells it as if the
+  /// song before had ended.
+  bool _loading = false;
+  int _loads = 0;
+
+  Future<void> _load(List<Song> songs, int index, Duration position) async {
+    final load = ++_loads;
+    void loaded() {
+      if (load == _loads) _loading = false;
+    }
+
+    _loading = true;
+    // A broken file can take forever to load, while the songs after it play.
+    final limit = Timer(const Duration(seconds: 3), loaded);
+    try {
+      await _player.setAudioSources(
+        [for (final song in songs) _source(song)],
+        initialIndex: index,
+        initialPosition: position,
+      );
+    } finally {
+      limit.cancel();
+      loaded();
+    }
   }
 
   /// The queue as it is now, for [restoreQueue] to put back; null when
@@ -403,11 +442,7 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> restoreQueue(QueueSnapshot saved) async {
     await pause();
     _unshuffled = saved.unshuffled;
-    await _player.setAudioSources(
-      [for (final song in saved.songs) _source(song)],
-      initialIndex: saved.index,
-      initialPosition: saved.position,
-    );
+    await _load(saved.songs, saved.index, saved.position);
     _played = saved.played;
   }
 
@@ -415,13 +450,19 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> playNext(List<Song> songs) async {
     final index = _player.currentIndex;
     if (index == null) return playQueue(songs, 0);
-    await _insert(index + 1, [for (final song in songs) _source(song)]);
+    await _inTurn(
+      () => _insert((_player.currentIndex ?? index) + 1, [
+        for (final song in songs) _source(song),
+      ]),
+    );
   }
 
   /// Puts [songs] at the end of the queue.
   Future<void> addToQueue(List<Song> songs) async {
     if (_player.currentIndex == null) return playQueue(songs, 0);
-    await _player.addAudioSources([for (final song in songs) _source(song)]);
+    await _inTurn(
+      () => _player.addAudioSources([for (final song in songs) _source(song)]),
+    );
   }
 
   /// Puts [song], which took a while to fetch, at the end of the queue, or
@@ -437,23 +478,24 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
     await play();
   }
 
-  Future<void> removeFromQueue(int index) => _player.removeAudioSourceAt(index);
+  Future<void> removeFromQueue(int index) =>
+      _inTurn(() => _player.removeAudioSourceAt(index));
 
   /// Puts [song] back into the queue at [index], e.g. to undo a removal.
   Future<void> insertIntoQueue(int index, Song song) =>
-      _insert(index, [_source(song)]);
+      _inTurn(() => _insert(index, [_source(song)]));
 
   Future<void> moveInQueue(int from, int to) =>
-      _player.moveAudioSource(from, to);
+      _inTurn(() => _player.moveAudioSource(from, to));
 
   /// Takes the songs at [paths] out of the queue, e.g. after their files
   /// were deleted.
-  Future<void> removeSongs(Set<String> paths) async {
+  Future<void> removeSongs(Set<String> paths) => _inTurn(() async {
     final queued = songs;
     for (var i = queued.length - 1; i >= 0; i--) {
       if (paths.contains(queued[i].path)) await _player.removeAudioSourceAt(i);
     }
-  }
+  });
 
   /// Takes every song that matches [test] out of the queue, except the one
   /// playing, e.g. songs that were just hidden.
@@ -462,12 +504,14 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
       for (final song in _unshuffled)
         if (!test(song)) song,
     ];
-    final queued = songs;
-    for (var i = queued.length - 1; i >= 0; i--) {
-      if (i != _player.currentIndex && test(queued[i])) {
-        await _player.removeAudioSourceAt(i);
+    await _inTurn(() async {
+      final queued = songs;
+      for (var i = queued.length - 1; i >= 0; i--) {
+        if (i != _player.currentIndex && test(queued[i])) {
+          await _player.removeAudioSourceAt(i);
+        }
       }
-    }
+    });
   }
 
   /// Runs [edit], which rewrites [path]'s file and gives the song as it is
@@ -537,7 +581,7 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
                 .timeout(const Duration(seconds: 2), onTimeout: () => position);
             await _rampVolume(
               0,
-              _volume * fadeVolume(_player.position, _player.duration, _fade),
+              _fadedVolume,
             );
           }
         } else {
@@ -557,6 +601,16 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
   /// sent back to the song's spot.
   AudioPlayer? _bridge;
   Completer<void>? _bridgeOver;
+
+  /// Next or a seek waits for the bridge: it ends without lining up first.
+  bool _bridgeHurried = false;
+
+  Future<void> _afterBridge() async {
+    final over = _bridgeOver;
+    if (over == null) return;
+    _bridgeHurried = true;
+    await over.future;
+  }
 
   /// Puts [song] in place of the queued copies of [oldPath], after its tags
   /// or file name were edited. The current song reloads where it was.
@@ -617,16 +671,22 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
   /// are swapped once it isn't current.
   bool _swapLater = false;
 
-  /// One swap at a time: a fade takes a moment.
+  /// One change to the queue at a time: each counts on the places of the
+  /// songs in it. Shuffling while a swap was at work lost songs, the one
+  /// last played too.
   Future<void> _swaps = Future.value();
+
+  /// Runs [change] once the changes before it are done. Never await this
+  /// inside another [change]: it would wait for itself.
+  Future<void> _inTurn(Future<void> Function() change) {
+    final turn = _swaps.then((_) => change());
+    _swaps = turn.catchError((Object _) {});
+    return turn;
+  }
 
   /// Gives queue entries the file they should play now. The current one is
   /// faded out, swapped and faded in again at the same spot.
-  Future<void> _swapPlayedFiles() {
-    final swap = _swaps.then((_) => _swapPlayedFilesNow());
-    _swaps = swap.catchError((Object _) {});
-    return swap;
-  }
+  Future<void> _swapPlayedFiles() => _inTurn(_swapPlayedFilesNow);
 
   Future<void> _swapPlayedFilesNow() async {
     // The queue looks wrong all through a swap, the other entries' too.
@@ -736,13 +796,13 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
   final _trackIds = <String, String>{};
 
   /// Removes every song after the current one.
-  Future<void> clearUpcoming() async {
+  Future<void> clearUpcoming() => _inTurn(() async {
     final index = _player.currentIndex;
     final length = _player.sequence.length;
     if (index != null && index + 1 < length) {
       await _player.removeAudioSourceRange(index + 1, length);
     }
-  }
+  });
 
   @override
   Future<void> play() async {
@@ -779,7 +839,7 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
   /// Seeks in the current song, first reloading it if its file was
   /// rewritten while it played (see [_rewritten]).
   Future<void> _seekInSong(Duration position) async {
-    await _bridgeOver?.future;
+    await _afterBridge();
     final live = _live[_fileAt(_player.currentIndex)];
     if (live != null && !live(position)) {
       // Not made there yet: the song's own file, until it is made anew.
@@ -792,12 +852,15 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
     if (index == null ||
         index >= sequence.length ||
         _rewritten[sequence[index]] != true) {
-      return _player.seek(position);
+      await _player.seek(position);
+    } else {
+      // A fresh entry right after it, jump there, then drop the old one.
+      await _insert(index + 1, [_source(_song(sequence[index]))]);
+      await _player.seek(position, index: index + 1);
+      await _player.removeAudioSourceAt(index);
     }
-    // A fresh entry right after it, jump there, then drop the old one.
-    await _insert(index + 1, [_source(_song(sequence[index]))]);
-    await _player.seek(position, index: index + 1);
-    await _player.removeAudioSourceAt(index);
+    // Back from the last seconds, which kept their file: time for the other.
+    if (_swapLater) unawaited(_swapPlayedFiles());
   }
 
   /// Whether the playing song is a favorite, for the media panel's heart.
@@ -853,14 +916,22 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
           final duration = _player.duration;
           if (_player.playing &&
               !_jumping &&
+              !_loading &&
               duration != null &&
               duration - position <= const Duration(milliseconds: 250)) {
             _stopAtSongEnd(movedOn: false);
           }
         });
-    // In case the player got to the next song first.
+    // In case the player got to the next song first. Not when another song
+    // was chosen, or the playing one moved over to another file: the timer
+    // is for whichever song plays then.
     _songEndAdvance = _player.positionDiscontinuityStream.listen((change) {
-      if (change.reason == PositionDiscontinuityReason.autoAdvance) {
+      if (change.reason == PositionDiscontinuityReason.autoAdvance &&
+          _player.playing &&
+          !_loading &&
+          !_swappingFile &&
+          // Next and Previous are told this way too when their news is late.
+          wasNearEnd(change.previousEvent, _player.speed)) {
         _stopAtSongEnd(movedOn: true);
       }
     });
@@ -962,16 +1033,18 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
   /// the order it had before shuffling.
   Future<void> setShuffle(bool enabled) async {
     if (enabled == _shuffle) return;
-    final queued = songs;
     _setShuffleFlag(enabled);
-    final index = _player.currentIndex;
-    if (index == null) return;
-    if (enabled) {
-      _unshuffled = queued;
-      await _rearrange(shuffledFrom(queued, index, null, _played));
-    } else {
-      await _rearrange(unshuffled(_unshuffled, queued));
-    }
+    await _inTurn(() async {
+      final queued = songs;
+      final index = _player.currentIndex;
+      if (index == null) return;
+      if (enabled) {
+        _unshuffled = queued;
+        await _rearrange(shuffledFrom(queued, index, null, _played));
+      } else {
+        await _rearrange(unshuffled(_unshuffled, queued));
+      }
+    });
   }
 
   Future<void> toggleShuffle() => setShuffle(!_shuffle);
@@ -1053,7 +1126,7 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
             return;
           }
           // Mid-song the volume stays put; only tell the player changes.
-          final volume = _volume * fadeVolume(position, duration, _fade);
+          final volume = _fadedVolume;
           if (volume != _player.volume) _player.setVolume(volume);
         });
   }
@@ -1137,7 +1210,7 @@ class OffBeatAudioHandler extends BaseAudioHandler with SeekHandler {
   /// it came up to a second late on the laptop while the app was busy
   /// showing the song.
   Future<void> _jump(Future<void> Function() jump, {Song? to}) async {
-    await _bridgeOver?.future;
+    await _afterBridge();
     final sound = _newSound(to);
     if (to != null && sound != null) {
       final go = jump;

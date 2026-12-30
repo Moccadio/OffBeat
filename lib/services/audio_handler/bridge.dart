@@ -10,6 +10,8 @@ extension _Bridge on OffBeatAudioHandler {
     required bool copy,
   }) async {
     final player = AudioPlayer(handleAudioSessionActivation: false);
+    final song = currentSong;
+    bool going() => _player.playing && currentSong == song;
     String? copied;
     try {
       if (copy) {
@@ -27,12 +29,14 @@ extension _Bridge on OffBeatAudioHandler {
       if (Platform.isAndroid) _mirrorEffects(player);
       await player.seek(_player.position + _handOverLead);
       player.play();
-      if (!await _lineUp(player, _player, () => _player.playing)) {
+      if (!await _lineUp(player, _player, going) || !going()) {
         throw StateError('The bridge player did not start');
       }
-      await _crossover(_player, player, _player.volume);
+      // From here on Next waits; until now it simply calls this off.
       _bridge = player;
+      _bridgeHurried = false;
       _bridgeOver = Completer();
+      await _crossover(_player, player, _player.volume);
       return (player: player, copy: copied);
     } catch (_) {
       await _player.setVolume(_volume);
@@ -66,16 +70,25 @@ extension _Bridge on OffBeatAudioHandler {
         await _player.processingStateStream
             .firstWhere((state) => state == ProcessingState.ready)
             .timeout(const Duration(seconds: 2));
-        await _switchTrack(_player.sequence[index], _fileAt(index)!, track);
+        final mpv = queuePlayer(_player.sequence.length, index);
+        if (mpv != null) {
+          final source = _player.sequence[index];
+          await _switchTrack(mpv, source, _fileAt(index)!, track);
+        }
       }
-      await _lineUp(_player, other, () => other.playing);
-      await _crossover(other, _player, volume);
+      await _backFrom(other, volume);
     } catch (_) {
       // Not lined up: the song still plays on, a little off for a moment.
       await _player.setVolume(_volume);
     } finally {
       await _dropBridge(bridge);
     }
+  }
+
+  /// Moves the sound from the bridge player [other] back to [_player].
+  Future<void> _backFrom(AudioPlayer other, double volume) async {
+    await _lineUp(_player, other, () => other.playing && !_bridgeHurried);
+    await _crossover(other, _player, volume);
   }
 
   /// Ends [bridge] and lets waiting jumps go on; nothing when it was ended.

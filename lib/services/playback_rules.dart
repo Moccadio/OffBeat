@@ -1,5 +1,7 @@
 import 'dart:math';
 
+import 'package:just_audio/just_audio.dart';
+
 import '../models/song.dart';
 
 /// The pitch factor just_audio uses for [semitones] (12 = one octave up).
@@ -17,6 +19,15 @@ double fadeVolume(Duration position, Duration? duration, Duration fade) {
       ? 1.0
       : (duration - position).inMilliseconds / fadeMs;
   return min(fadeIn, fadeOut).clamp(0.0, 1.0);
+}
+
+/// The player volume for a [share] (0 to 1) of a fade, so that two songs
+/// crossing over stay about as loud as one: their power adds up to one all
+/// the way. Fading both evenly in volume left a dip halfway. On the laptop
+/// ([cubed]) mpv makes the volume's third power the sound's strength.
+double evenFade(double share, {required bool cubed}) {
+  final strength = sin(share.clamp(0.0, 1.0) * pi / 2);
+  return cubed ? pow(strength, 1 / 3).toDouble() : strength;
 }
 
 /// Whether a song at [position] is too close to its end to swap its file
@@ -40,6 +51,19 @@ bool startsCrossfade(Duration position, Duration? duration, Duration fade) =>
     duration > fade * 2 &&
     duration - position <= fade &&
     position > fade;
+
+/// Whether the song of [last], the player's last news of it, had played to
+/// within two seconds of its end by [now]. Of an unknown length: taken as
+/// ended once some of it played, as a file that can't play has none either.
+bool wasNearEnd(PlaybackEvent last, double speed, {DateTime? now}) {
+  final duration = last.duration;
+  final since = (now ?? DateTime.now()).difference(last.updateTime);
+  final position = last.updatePosition + since * speed;
+  if (duration == null || duration == Duration.zero) {
+    return position > const Duration(seconds: 2);
+  }
+  return duration - position <= const Duration(seconds: 2) * speed;
+}
 
 /// The queue index to go to after the song at [failed] couldn't play, in a
 /// queue of [length] songs after [skips] failures in a row; null to stop.

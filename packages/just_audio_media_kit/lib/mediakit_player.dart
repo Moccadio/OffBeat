@@ -60,6 +60,24 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   /// The song asked for by [seek], which starts at once.
   int? _asked;
 
+  /// The queue entry playing, to tell another song from the same one at
+  /// another place in a changed queue. Not set anew for each news of the
+  /// queue: while an entry moves, that comes with the old index.
+  Media? _heard;
+
+  /// Whether mpv got the song at its index open, or said why not.
+  bool _opened = false;
+
+  /// mpv went on by itself from a file it couldn't open, and hasn't said so
+  /// yet: the next error is about that file, not about the song it is at.
+  bool _errorDue = false;
+
+  /// mpv is at another song; [asked] when told to.
+  void _movedOn({required bool asked}) {
+    _errorDue = !asked && !_opened;
+    _opened = false;
+  }
+
   /// Whether the song playing is about to end.
   bool get _endsSoon {
     final duration = _duration;
@@ -107,6 +125,7 @@ class MediaKitPlayer extends AudioPlayerPlatform {
     if (index == null) return;
     _dropHold();
     _currentIndex = index;
+    _heard = _currentMedia;
     _bufferedPosition = _position = Duration.zero;
     _duration = _aheadDuration;
     _updatePlaybackEvent();
@@ -153,6 +172,10 @@ class MediaKitPlayer extends AudioPlayerPlatform {
 
     _streamSubscriptions = [
       _player.stream.duration.listen((duration) {
+        if (duration > Duration.zero) {
+          _opened = true;
+          if (_ahead == null) _heard = _currentMedia;
+        }
         if (_currentMedia?.extras?['overrideDuration'] != null) return;
 
         if (_setPosition != null && duration.inSeconds > 0) {
@@ -259,8 +282,13 @@ class MediaKitPlayer extends AudioPlayerPlatform {
         _updatePlaybackEvent();
       }),
       _player.stream.error.listen((error) {
-        _tellNews();
         final errorUri = RegExp(r'Failed to open (.*)\.').firstMatch(error)?[1];
+        if (_errorDue && errorUri == null) {
+          _errorDue = false;
+          return;
+        }
+        _opened = true;
+        _tellNews();
         if (errorUri == null || errorUri == _currentMedia?.uri) {
           _processingState = ProcessingStateMessage.idle;
           _errorCode = kErrorCode;
@@ -271,16 +299,23 @@ class MediaKitPlayer extends AudioPlayerPlatform {
       }),
       _player.stream.playlist.listen((playlist) {
         if (_ahead != null) {
+          if (_ahead != playlist.index) _movedOn(asked: false);
           _ahead = playlist.index;
           return;
         }
         if (_currentIndex != playlist.index) {
-          if (playlist.index != _asked && _endsSoon) {
-            return _holdNews(playlist.index);
+          final asked = playlist.index == _asked;
+          // The same song, at another place in a changed queue.
+          final same =
+              !asked && _heard != null && identical(_currentMedia, _heard);
+          if (!same) {
+            _movedOn(asked: asked);
+            if (!asked && _endsSoon) return _holdNews(playlist.index);
+            _bufferedPosition = _position = Duration.zero;
           }
           _asked = null;
-          _bufferedPosition = _position = Duration.zero;
           _currentIndex = playlist.index;
+          _heard = _currentMedia;
         }
         _duration = _currentMedia?.extras?['overrideDuration'];
         _updatePlaybackEvent();
@@ -357,6 +392,8 @@ class MediaKitPlayer extends AudioPlayerPlatform {
     _mediaOpened = false;
     _loadCompleter = Completer();
     _currentIndex = request.initialIndex ?? 0;
+    _heard = null;
+    _opened = _errorDue = false;
     _bufferedPosition = Duration.zero;
     _position = Duration.zero;
     _duration = null;

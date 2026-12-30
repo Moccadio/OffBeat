@@ -5,7 +5,7 @@ part of '../audio_handler.dart';
 extension _FileSwap on OffBeatAudioHandler {
   /// Gives queued entries of renamed songs their new file, except the one
   /// playing, which keeps its open file until the player moves on.
-  Future<void> _swapRenamed() async {
+  Future<void> _swapRenamed() => _inTurn(() async {
     final sequence = _player.sequence;
     for (var i = 0; i < sequence.length; i++) {
       final edited = _edits[sequence[i]];
@@ -17,7 +17,7 @@ extension _FileSwap on OffBeatAudioHandler {
       await _player.removeAudioSourceAt(i);
       await _insert(i, [_source(edited)]);
     }
-  }
+  });
 
   Future<void> _swapEntries() async {
     _swapLater = false;
@@ -52,35 +52,60 @@ extension _FileSwap on OffBeatAudioHandler {
       _swapLater = true;
       return;
     }
+    final source = sequence[current];
     // Laptop: the other file joins the playing one as an audio track and
-    // takes over at once, with no stop and reopen.
-    if (Platform.isWindows &&
-        _tail == null &&
-        await _switchTrack(
-          sequence[current],
-          files[current],
-          wanted[current],
-        )) {
-      return;
-    }
-    final position = _player.position;
-    if (_player.loopMode != LoopMode.one &&
-        nearSongEnd(position, _player.duration)) {
-      // A swap this late is only a cut before the end.
+    // takes over with no stop and reopen. Asked for now, as the bridge's
+    // player can look like the queue's.
+    final mpv = Platform.isWindows && _tail == null
+        ? queuePlayer(_player.sequence.length, current)
+        : null;
+    Future<bool> switched() async =>
+        mpv != null &&
+        await _switchTrack(mpv, source, files[current], wanted[current]);
+    final late =
+        _player.loopMode != LoopMode.one &&
+        nearSongEnd(_player.position, _player.duration);
+    // Not while a jump or crossfade sets the volume.
+    final fade = _player.playing && !_jumping && _tail == null;
+    // While it is heard, a swap this late is only a cut before the end; the
+    // next song has it, or this one after a jump back.
+    if (!fade && await switched()) return;
+    if (late) {
       _swapLater = true;
       return;
     }
-    final playing = _player.playing;
-    // Not while a jump or crossfade sets the volume.
-    final fade = playing && !_jumping && _tail == null;
     if (fade) _jumping = true;
-    // The phone: the old file sounds on from a second player until the new
-    // one is there; failing that, faded out and in again.
-    final bridge = fade && Platform.isAndroid
-        ? await _startBridge(files[current], copy: false)
+    // The old file sounds on from a second player until the new one is
+    // there; failing that, faded out and in again.
+    final bridge = fade
+        ? await _startBridge(_fileAt(current) ?? files[current], copy: false)
         : null;
     try {
+      // Next came first: that song's turn, and this one's once it's over.
+      final now = _player.sequence;
+      if (_player.currentIndex != current ||
+          current >= now.length ||
+          now[current] != source) {
+        await _player.setVolume(_volume);
+        _swapLater = true;
+        return;
+      }
       if (fade && bridge == null) await _rampVolume(_player.volume, 0);
+      if (fade && await switched()) {
+        final volume =
+            _fadedVolume;
+        if (bridge == null) {
+          await _rampVolume(0, volume);
+        } else if (bridge.player.playing) {
+          await _backFrom(bridge.player, volume);
+        } else {
+          // Paused meanwhile, both of them.
+          await _player.setVolume(volume);
+        }
+        return;
+      }
+      final playing = _player.playing;
+      final position = _player.position;
       // As in withFileReleased, which works on Windows; adding beside the
       // playing entry and jumping there loses track in just_audio_media_kit.
       await _player.stop();
@@ -102,7 +127,7 @@ extension _FileSwap on OffBeatAudioHandler {
               .timeout(const Duration(seconds: 2), onTimeout: () => position);
           await _rampVolume(
             0,
-            _volume * fadeVolume(_player.position, _player.duration, _fade),
+            _fadedVolume,
           );
         }
       } else {
@@ -126,13 +151,11 @@ extension _FileSwap on OffBeatAudioHandler {
   /// Laptop: mpv reads files far ahead again, as it does on its own, once
   /// none is still being made ([_switchTrack] stops it: it would take in
   /// the empty part).
-  Future<void> _readFarAhead() async {
+  Future<void> _readFarAhead([NativePlayer? mpv]) async {
     final index = _player.currentIndex;
     if (!Platform.isWindows || _live.isNotEmpty || index == null) return;
-    await queuePlayer(
-      _player.sequence.length,
-      index,
-    )?.setProperty('cache', 'yes');
+    mpv ??= queuePlayer(_player.sequence.length, index);
+    await mpv?.setProperty('cache', 'yes');
   }
 
   String _fileFor(Song song) =>
@@ -152,17 +175,14 @@ extension _FileSwap on OffBeatAudioHandler {
 
   /// Plays [wanted] in place of [own], the file of the current entry
   /// [source], by switching mpv's audio track: the two are the same song
-  /// at the same length, so it carries on at the same spot. False when the
-  /// queue's mpv player can't be told apart or won't take the file.
+  /// at the same length, so it carries on at the same spot, after a silence
+  /// of some 30 ms. False when the queue's player [mpv] won't take the file.
   Future<bool> _switchTrack(
+    NativePlayer mpv,
     AudioSource source,
     String own,
     String wanted,
   ) async {
-    final index = _player.currentIndex;
-    if (index == null) return false;
-    final mpv = queuePlayer(_player.sequence.length, index);
-    if (mpv == null) return false;
     try {
       if (_trackOf != source) {
         _trackOf = source;
@@ -188,7 +208,7 @@ extension _FileSwap on OffBeatAudioHandler {
         final id = _trackIds.remove(before);
         if (id != null) await mpv.command(['audio-remove', id]);
       }
-      await _readFarAhead();
+      await _readFarAhead(mpv);
       return true;
     } catch (error) {
       writeLog('Track switch failed: $error');

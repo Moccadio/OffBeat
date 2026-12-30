@@ -16,6 +16,11 @@ extension _Crossfade on OffBeatAudioHandler {
     // Its own player, which mustn't take the audio focus from the main one.
     final tail = _tail = AudioPlayer(handleAudioSessionActivation: false);
     _handingOver = true;
+    // By the clock, not by what the tail tells: on the laptop a player says
+    // it is done while its last second is still to be heard. Ending it then
+    // left a hole before the next song had faded in.
+    final heard = Stopwatch();
+    final Duration left;
     try {
       // The very file playing (a swap may be waiting for the song's end),
       // at the same speed and pitch: the song mustn't change as it ends.
@@ -40,6 +45,8 @@ extension _Crossfade on OffBeatAudioHandler {
         await _endTail(tail);
         return;
       }
+      heard.start();
+      left = (tail.duration ?? Duration.zero) - tail.position;
       await _crossover(_player, tail, _player.volume);
       // The next song starts silent and fades in with its position.
       final next = _songAt(_player.nextIndex);
@@ -57,16 +64,18 @@ extension _Crossfade on OffBeatAudioHandler {
       _handingOver = false;
     }
     final fade = _fade;
-    tail.positionStream.listen((position) {
-      final duration = tail.duration;
-      final left = duration == null ? Duration.zero : duration - position;
-      final volume = fade == Duration.zero
+    final speed = tail.speed;
+    Timer.periodic(const Duration(milliseconds: 30), (timer) {
+      if (_tail != tail) return timer.cancel();
+      final rest = left - heard.elapsed * speed;
+      final share = fade == Duration.zero
           ? 0.0
-          : (left.inMilliseconds / fade.inMilliseconds).clamp(0.0, 1.0);
-      if (volume <= 0.01 || tail.processingState == ProcessingState.completed) {
+          : (rest.inMilliseconds / fade.inMilliseconds).clamp(0.0, 1.0);
+      if (share <= 0.01) {
+        timer.cancel();
         _endTail(tail);
       } else {
-        tail.setVolume(_volume * volume);
+        tail.setVolume(_volume * evenFade(share, cubed: Platform.isWindows));
       }
     });
   }

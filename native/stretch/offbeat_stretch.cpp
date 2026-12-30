@@ -42,20 +42,6 @@ constexpr int kTooShort = -4;
 // Frames handed to the stretcher at a time.
 constexpr int kChunk = 4096;
 
-struct LowPriorityScope {
-#ifdef _WIN32
-  int previous = ::GetThreadPriority(::GetCurrentThread());
-  LowPriorityScope() {
-    ::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-  }
-  ~LowPriorityScope() {
-    if (previous != THREAD_PRIORITY_ERROR_RETURN) {
-      ::SetThreadPriority(::GetCurrentThread(), previous);
-    }
-  }
-#endif
-};
-
 FILE *OpenFile(const char *utf8_path, const char *mode) {
 #ifdef _WIN32
   // Song and folder names can be in any script: open by UTF-16 path.
@@ -392,7 +378,6 @@ OB_EXPORT void ob_free(void *memory) { std::free(memory); }
 OB_EXPORT int ob_shift_wav(const char *from, const char *to, double semitones,
                            double formant_semitones, int keep_voice,
                            int voice_only, int32_t *control) {
-  LowPriorityScope low_priority;
   volatile int32_t *progress = control;
   volatile int32_t *stop = control + 1;
 
@@ -696,7 +681,6 @@ OB_EXPORT int ob_shift_live(const char *song, const char *music,
                             const char *to, double semitones,
                             double formant_semitones, int keep_voice,
                             int32_t start_ms, int32_t *control) {
-  LowPriorityScope low_priority;
   volatile int32_t *shared = control;
 
   double base = (!music && keep_voice != 0) ? 150 : 100;

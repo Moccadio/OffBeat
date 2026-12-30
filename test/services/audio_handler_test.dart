@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:offbeat/models/song.dart';
 import 'package:offbeat/services/audio_handler.dart';
 
@@ -130,6 +131,19 @@ void main() {
     );
   });
 
+  test('two songs crossing over are as loud as one', () {
+    for (final cubed in [true, false]) {
+      double strength(double share) =>
+          pow(evenFade(share, cubed: cubed), cubed ? 3 : 1).toDouble();
+      expect(evenFade(0, cubed: cubed), 0);
+      expect(evenFade(1, cubed: cubed), closeTo(1, 1e-9));
+      for (var share = 0.0; share <= 1; share += 0.125) {
+        final power = pow(strength(share), 2) + pow(strength(1 - share), 2);
+        expect(power, closeTo(1, 1e-9));
+      }
+    }
+  });
+
   test('pitch in semitones', () {
     expect(semitonesToPitch(0), 1);
     expect(semitonesToPitch(12), closeTo(2, 1e-9));
@@ -193,6 +207,29 @@ void main() {
     test('is empty when every entry plays what it should', () {
       expect(entriesToSwap(['a', 'b'], ['a', 'b'], 1), isEmpty);
     });
+  });
+
+  test('wasNearEnd: counted on from the last news of the song', () {
+    final told = DateTime(2026);
+    bool ended(int position, int later, {double speed = 1, int? length = 60}) =>
+        wasNearEnd(
+          PlaybackEvent(
+            updateTime: told,
+            updatePosition: Duration(seconds: position),
+            duration: length == null ? null : Duration(seconds: length),
+          ),
+          speed,
+          now: told.add(Duration(seconds: later)),
+        );
+    expect(ended(0, 5), isFalse);
+    expect(ended(50, 5), isFalse);
+    expect(ended(0, 59), isTrue);
+    expect(ended(59, 0), isTrue);
+    expect(ended(20, 30, speed: 1.5), isTrue);
+    // Of an unknown length: ended if it played, not if it never could.
+    expect(ended(0, 5, length: null), isTrue);
+    expect(ended(0, 0, length: null), isFalse);
+    expect(ended(0, 1, length: 0), isFalse);
   });
 
   test('nearSongEnd: the last 10 seconds keep their file', () {

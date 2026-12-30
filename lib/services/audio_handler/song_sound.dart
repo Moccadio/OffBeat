@@ -96,7 +96,7 @@ extension _SongSound on OffBeatAudioHandler {
     } finally {
       _jumping = false;
       await _player.setVolume(
-        _volume * fadeVolume(_player.position, _player.duration, _fade),
+        _fadedVolume,
       );
     }
   }

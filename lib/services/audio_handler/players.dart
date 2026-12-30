@@ -6,7 +6,7 @@ const _swapFadeStep = Duration(milliseconds: 60);
 
 /// How far ahead of [_player] the second player is started, about the
 /// time it takes to start making sound.
-const _handOverLead = Duration(milliseconds: 120);
+final _handOverLead = Duration(milliseconds: Platform.isWindows ? 20 : 120);
 const _crossoverSteps = 8;
 const _crossoverStep = Duration(milliseconds: 15);
 
@@ -18,25 +18,50 @@ Future<bool> _lineUp(
   AudioPlayer leader,
   bool Function() going,
 ) async {
-  for (var attempt = 0; attempt < 3; attempt++) {
-    final started = DateTime.now();
-    final from = follower.position;
-    // Playing, and the position moving on: sound is coming out.
-    while (!(follower.playing &&
-        follower.processingState == ProcessingState.ready &&
-        follower.position > from)) {
-      if (!going()) return false;
-      if (DateTime.now().difference(started) > const Duration(seconds: 2)) {
-        return false;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
+  for (var attempt = 0; ; attempt++) {
+    if (!await _sounds(follower, going)) return false;
     final off = handOverOffset(leader.position, follower.position);
-    if (off == Duration.zero) return true;
-    await follower.seek(follower.position + off);
+    // Still a little off after three: the crossover softens it.
+    if (off == Duration.zero || attempt == 3) return true;
+    // Moved already and still off: that much a seek takes.
+    if (attempt > 0) {
+      final lag = _seekLag + off;
+      _seekLag = lag < Duration.zero || lag > _maxSeekLag ? Duration.zero : lag;
+    }
+    await follower.seek(follower.position + off + _seekLag);
   }
-  // Still a little off: the crossover softens it.
-  return going();
+}
+
+/// How late a player is after a seek, learned from the last one: on the
+/// laptop always some 30 ms, which moving it again never made up for.
+var _seekLag = Duration.zero;
+const _maxSeekLag = Duration(milliseconds: 200);
+
+/// How long a player may still be silent when its position already moves:
+/// after a start or a seek that is only counted on. Moving the sound over
+/// to it that soon was heard as a gap.
+final _soundLag = Duration(milliseconds: Platform.isWindows ? 80 : 150);
+
+/// Waits until sound comes out of [player]; false when it doesn't.
+Future<bool> _sounds(AudioPlayer player, bool Function() going) async {
+  final started = DateTime.now();
+  var from = player.position;
+  DateTime? moving;
+  while (moving == null || DateTime.now().difference(moving) < _soundLag) {
+    if (!going()) return false;
+    if (DateTime.now().difference(started) > const Duration(seconds: 2)) {
+      return false;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    final at = player.position;
+    final moves =
+        player.playing &&
+        player.processingState == ProcessingState.ready &&
+        at > from;
+    from = at;
+    moving = moves ? moving ?? DateTime.now() : null;
+  }
+  return true;
 }
 
 /// Moves the sound from [from] to [to] in a short crossover.
