@@ -396,10 +396,11 @@ bool EnsureFp16Model(const std::wstring& fp32_path, std::wstring& fp16_path) {
       fp16_path + L"." + std::to_wstring(::GetCurrentProcessId()) + L".tmp";
   FILE* out = nullptr;
   if (_wfopen_s(&out, tmp_path.c_str(), L"wb") != 0 || !out) return false;
-  const size_t written = fwrite(dst.data(), 1, dst.size(), out);
-  fclose(out);
+  const bool whole = fwrite(dst.data(), 1, dst.size(), out) == dst.size();
+  // Closing writes what is left, so a full disk may only show here.
+  const bool closed = fclose(out) == 0;
   std::vector<uint8_t>().swap(dst);
-  if (written == 0) {
+  if (!whole || !closed) {
     ::DeleteFileW(tmp_path.c_str());
     return false;
   }
@@ -808,7 +809,16 @@ std::atomic<int> running_job{0};
 std::atomic<int> cancelled_job{0};
 std::atomic<int> next_job{1};
 
+// Ends the worker before closing the pipes: closing the end that Run is
+// waiting on blocks until the worker writes again. Ending it can take a
+// second while the graphics chip is at work, so never on the window's thread.
 void KillWorkerLocked() {
+  if (worker.process) {
+    ::TerminateProcess(worker.process, 0);
+    ::WaitForSingleObject(worker.process, 5000);
+    ::CloseHandle(worker.process);
+    worker.process = nullptr;
+  }
   if (worker.to_child) {
     ::CloseHandle(worker.to_child);
     worker.to_child = nullptr;
@@ -816,12 +826,6 @@ void KillWorkerLocked() {
   if (worker.from_child) {
     ::CloseHandle(worker.from_child);
     worker.from_child = nullptr;
-  }
-  if (worker.process) {
-    ::TerminateProcess(worker.process, 0);
-    ::WaitForSingleObject(worker.process, 1000);
-    ::CloseHandle(worker.process);
-    worker.process = nullptr;
   }
 }
 
@@ -866,18 +870,33 @@ bool EnsureWorkerLocked() {
   std::wstring cmd =
       L"\"" + std::wstring(exe, exe_len) + L"\" --separate-worker";
 
-  STARTUPINFOW si{};
-  si.cb = sizeof(si);
-  si.dwFlags = STARTF_USESTDHANDLES;
-  si.hStdInput = stdin_rd;
-  si.hStdOutput = stdout_wr;
-  si.hStdError = ::GetStdHandle(STD_ERROR_HANDLE);
-
+  // Only the two pipes go to the worker. It would otherwise also hold every
+  // file OffBeat has open just then, like a song being decoded, which then
+  // couldn't be renamed: "Couldn't make a karaoke version".
+  HANDLE given[] = {stdin_rd, stdout_wr};
+  SIZE_T list_size = 0;
+  ::InitializeProcThreadAttributeList(nullptr, 1, 0, &list_size);
+  std::vector<uint8_t> list_memory(list_size);
+  auto list =
+      reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(list_memory.data());
   PROCESS_INFORMATION pi{};
-  const BOOL ok = ::CreateProcessW(
-      exe, cmd.data(), nullptr, nullptr, TRUE,
-      CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, nullptr, &si,
-      &pi);
+  BOOL ok = ::InitializeProcThreadAttributeList(list, 1, 0, &list_size);
+  if (ok) {
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof(si);
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = stdin_rd;
+    si.StartupInfo.hStdOutput = stdout_wr;
+    si.lpAttributeList = list;
+    ok = ::UpdateProcThreadAttribute(list, 0,
+                                     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, given,
+                                     sizeof(given), nullptr, nullptr) &&
+         ::CreateProcessW(exe, cmd.data(), nullptr, nullptr, TRUE,
+                          CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS |
+                              EXTENDED_STARTUPINFO_PRESENT,
+                          nullptr, nullptr, &si.StartupInfo, &pi);
+    ::DeleteProcThreadAttributeList(list);
+  }
   ::CloseHandle(stdin_rd);
   ::CloseHandle(stdout_wr);
   if (!ok) {
@@ -1082,8 +1101,11 @@ void RegisterSeparateChannel(flutter::BinaryMessenger* messenger,
       const int job = running_job.load();
       if (job != 0) {
         cancelled_job = job;
-        std::lock_guard<std::mutex> guard(child_lock);
-        KillWorkerLocked();
+        std::thread([job] {
+          std::lock_guard<std::mutex> guard(child_lock);
+          // Not the worker of a song that began since.
+          if (running_job == job) KillWorkerLocked();
+        }).detach();
       }
       result->Success();
       return;
