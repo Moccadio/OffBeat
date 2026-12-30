@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import '../models/song.dart';
 import 'audio_permission.dart';
+import 'mp3_frames.dart';
 import 'tag_writer.dart';
 
 /// How far a scan is: songs read so far, out of the songs found.
@@ -227,7 +228,7 @@ class LibraryScanner {
         artist: id3.artist ?? _clean(other?.artist) ?? Song.unknownArtist,
         featuring: id3.featuring,
         album: id3.album ?? _clean(other?.album),
-        duration: tags.duration,
+        duration: _mp3Length(path) ?? tags.duration,
         coverPath: cached ?? _saveCover(coverDir, path, tags.pictures),
         year: id3.year ?? other?.year?.year,
         size: _sizeOf(path),
@@ -237,6 +238,11 @@ class LibraryScanner {
       return Song(path: path, title: fallback.title, size: _sizeOf(path));
     }
   }
+
+  /// The length counted by the file's own encoder. The tag's can be left
+  /// over from the song before it was cut or sped up.
+  static Duration? _mp3Length(String path) =>
+      p.extension(path).toLowerCase() == '.mp3' ? mp3Length(path) : null;
 
   static int? _sizeOf(String path) {
     try {

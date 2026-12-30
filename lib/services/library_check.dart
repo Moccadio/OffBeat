@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import 'library_scanner.dart';
+import 'mp3_frames.dart';
 import 'tag_writer.dart';
 
 /// What's wrong with a music file.
@@ -58,15 +59,11 @@ FileCheck? checkFile(String path) {
 String? sniffFormat(String path) {
   final file = File(path).openSync();
   try {
-    var head = file.readSync(12);
-    if (head.length < 4) return null;
     // An ID3 tag in front says nothing about the audio after it.
-    if (String.fromCharCodes(head, 0, 3) == 'ID3' && head.length >= 10) {
-      final size = head[6] << 21 | head[7] << 14 | head[8] << 7 | head[9];
-      file.setPositionSync(10 + size);
-      head = file.readSync(12);
-      if (head.length < 4) return null;
-    }
+    skipId3(file);
+    final audio = file.positionSync();
+    final head = file.readSync(12);
+    if (head.length < 4) return null;
     String text(int from, int to) =>
         head.length < to ? '' : String.fromCharCodes(head, from, to);
     if (text(4, 8) == 'ftyp') return 'M4A';
@@ -78,17 +75,8 @@ String? sniffFormat(String path) {
     if (text(1, 4) == 'PNG') return 'PNG';
     if (text(0, 4) == '%PDF') return 'PDF';
     // MP3 frames may follow some padding; look a little further for one.
-    file.setPositionSync(file.positionSync() - head.length);
-    final start = file.readSync(4096);
-    for (var i = 0; i + 2 < start.length; i++) {
-      if (start[i] == 0xFF &&
-          start[i + 1] & 0xE0 == 0xE0 &&
-          start[i + 1] & 0x06 != 0 && // a layer is set
-          start[i + 2] >> 4 != 0xF) {
-        return 'MP3';
-      }
-    }
-    return null;
+    file.setPositionSync(audio);
+    return firstMp3Frame(file.readSync(65536)) == null ? null : 'MP3';
   } finally {
     file.closeSync();
   }

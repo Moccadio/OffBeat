@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:offbeat/services/library_check.dart';
@@ -16,7 +17,13 @@ void main() {
     return path;
   }
 
-  final mp3Frame = [0xFF, 0xFB, 0x90, 0x64, ...List.filled(64, 0)];
+  // Two frames of 128 kbps at 44.1 kHz: 417 bytes each.
+  final mp3Frame = [
+    for (var i = 0; i < 2; i++) ...[
+      ...[0xFF, 0xFB, 0x90, 0x64],
+      ...List.filled(413, 0),
+    ],
+  ];
   final m4a = [0, 0, 0, 0x20, ...'ftypM4A '.codeUnits, ...List.filled(20, 0)];
   // An ID3 tag of 4 bytes in front of the audio.
   List<int> id3(List<int> audio) => [
@@ -47,6 +54,23 @@ void main() {
       file('g.mp3', [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...mp3Frame]),
     ];
     expect(await checkFiles(paths), isEmpty);
+  });
+
+  test('noise in an .mp3 is no music, whatever bits turn up in it', () async {
+    final random = Random(1);
+    final noise = [
+      for (var n = 0; n < 40; n++)
+        file('noise$n.mp3', [
+          for (var i = 0; i < 20000; i++) random.nextInt(256),
+        ]),
+    ];
+    final checked = await checkFiles(noise);
+    expect(checked, hasLength(noise.length));
+    expect(checked.every((c) => c.problem == FileProblem.unreadable), isTrue);
+  });
+
+  test('two ID3 tags, one after the other', () async {
+    expect(await checkFiles([file('two.mp3', id3(id3(mp3Frame)))]), isEmpty);
   });
 
   test('finds M4A in .mp3, ZIP in .wav and empty files', () async {
