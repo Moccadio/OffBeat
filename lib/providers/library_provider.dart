@@ -247,7 +247,8 @@ final isFavoriteProvider = Provider.family<bool, String>(
 /// it mark the song. Watch it once (HomeScreen does).
 final mediaFavoriteProvider = Provider<void>((ref) {
   final handler = ref.watch(audioHandlerProvider);
-  final path = ref.watch(currentSongProvider).value?.path;
+  final song = ref.watch(currentSongProvider).value;
+  final path = song == null || song.isOnline ? null : song.path;
   final favorite = path != null && ref.watch(isFavoriteProvider(path));
   handler
     ..favorite = favorite

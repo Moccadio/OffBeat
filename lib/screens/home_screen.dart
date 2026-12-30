@@ -113,6 +113,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       _content.currentState?.push(EditSongScreen.route(song));
     });
 
+    // The phone has no Download page to see a failure on, and the song's row
+    // in the search is often gone by then.
+    if (Platform.isAndroid) {
+      ref.listen(downloadProvider, (before, now) {
+        final known = {
+          for (final job in before?.jobs ?? const <DownloadJob>[])
+            if (job.failed) job.id,
+        };
+        for (final job in now.jobs) {
+          if (!job.failed || known.contains(job.id)) continue;
+          showToast(
+            ScaffoldMessenger.of(context),
+            '"${job.title}": ${job.error}',
+          );
+        }
+      });
+    }
+
     // On a phone the tabs also follow a swipe, except while songs are
     // being selected (a stray swipe would lose the selection).
     final swipe =

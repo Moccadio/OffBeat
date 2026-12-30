@@ -97,7 +97,8 @@ class _SeekBarState extends State<SeekBar> {
       // Each time in a box of its own width, apart from the bar, so the bar
       // doesn't shift as the digits change ("9:59" → "10:00").
       Widget time(Widget child, Alignment align) => SizedBox(
-        width: 48,
+        // "-1:10:55" needs more room.
+        width: widget.duration.inHours > 0 ? 64 : 48,
         child: Align(alignment: align, child: child),
       );
       return Row(

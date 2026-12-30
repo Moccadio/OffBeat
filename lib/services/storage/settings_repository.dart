@@ -27,6 +27,7 @@ class SettingsRepository {
   static const _romajiHintOff = 'romajiHintOff';
   static const _customVersions = 'customVersions';
   static const _editAfterDownload = 'editAfterDownload';
+  static const _aheadOnMobileData = 'aheadOnMobileData';
   static const downloadFolderKey = 'downloadFolder';
   static const _karaokeVocals = 'karaokeVocals';
   static const karaokeLimitKey = 'karaokeLimit';
@@ -318,12 +319,19 @@ class SettingsRepository {
   Future<void> setDownloadFolder(String folder) =>
       _set(downloadFolderKey, folder);
 
-  /// Open Edit song when a download finishes (laptop).
+  /// Open Edit song when a download finishes.
   Future<bool> getEditAfterDownload() async =>
       await _get(_editAfterDownload) == 'true';
 
   Future<void> setEditAfterDownload(bool enabled) =>
       _set(_editAfterDownload, '$enabled');
+
+  /// Get the first songs found on YouTube ahead on mobile data too (phone).
+  Future<bool> getAheadOnMobileData() async =>
+      await _get(_aheadOnMobileData) == 'true';
+
+  Future<void> setAheadOnMobileData(bool enabled) =>
+      _set(_aheadOnMobileData, '$enabled');
 
   /// How much of the singer karaoke leaves, 0 to 1.
   Future<double> getKaraokeVocals() async =>

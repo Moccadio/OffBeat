@@ -61,6 +61,18 @@ void main() {
     expect(filterAndSortSongs([song], 'beyonx', sort), isEmpty);
   });
 
+  test('finds a song by words of its title and artist together', () {
+    const yellow = Song(path: '/y', title: 'Yellow', artist: 'Coldplay');
+    const clocks = Song(path: '/c', title: 'Clocks', artist: 'Coldplay');
+    const sort = SortOptions(by: SongSort.title);
+    List<Song> find(String query) =>
+        filterAndSortSongs([yellow, clocks], query, sort);
+    expect(find('coldplay yellow'), [yellow]);
+    expect(find('yellow  cold'), [yellow]);
+    expect(find('coldplay'), [clocks, yellow]);
+    expect(find('coldplay numb'), isEmpty);
+  });
+
   test('searches the version too', () {
     const remix = Song(path: '/r', title: 'Clocks', version: 'Remix');
     expect(
@@ -232,5 +244,8 @@ void main() {
     expect(searchMatches('la la land', 'la'), [(0, 2), (3, 5), (6, 8)]);
     expect(searchMatches('Gajah', 'tulus'), isEmpty);
     expect(searchMatches('Gajah', '  '), isEmpty);
+    // Words apart, when the whole isn't there.
+    expect(searchMatches('Yellow', 'coldplay yellow'), [(0, 6)]);
+    expect(searchMatches('Coldplay', 'a yellow'), isEmpty);
   });
 }

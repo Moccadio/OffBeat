@@ -341,7 +341,9 @@ class PlayerShortcuts extends ConsumerWidget {
       case PlayerShortcut.repeat:
         handler.cycleRepeatMode();
       case PlayerShortcut.favorite:
-        final path = handler.currentSong!.path;
+        final song = handler.currentSong!;
+        if (song.isOnline) break;
+        final path = song.path;
         ref
             .read(songRepositoryProvider)
             .setFavorite(path, !ref.read(isFavoriteProvider(path)));

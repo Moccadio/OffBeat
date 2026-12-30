@@ -239,4 +239,27 @@ void main() {
     await _until(() => !handler.playing, 2);
     await handler.dispose();
   });
+
+  test('the queue ran out: a song that was awaited plays on', () async {
+    handler = OffBeatAudioHandler();
+    await handler.setVolume(0);
+    await handler.loadQueue([songs[0]], 0);
+    unawaited(handler.play());
+    // While it plays, one more only goes in line.
+    await _until(() => handler.position > const Duration(milliseconds: 100));
+    await handler.addAndGoOn(songs[1]);
+    expect(handler.currentSong, songs[0]);
+    await handler.skipToNext();
+    await handler.seek(const Duration(seconds: 3));
+    await _until(() => !handler.playing);
+    await handler.addAndGoOn(songs[2]);
+    await _until(() => handler.playing && handler.currentSong == songs[2], 3);
+    // Paused by the user isn't run out.
+    await handler.pause();
+    await handler.addAndGoOn(songs[0], next: true);
+    await pumpEventQueue();
+    expect(handler.playing, isFalse);
+    expect(handler.currentSong, songs[2]);
+    await handler.dispose();
+  });
 }

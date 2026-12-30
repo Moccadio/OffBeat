@@ -54,6 +54,16 @@ android {
         }
     }
 
+    packaging {
+        jniLibs {
+            // Python (YtDlp.kt) is run as a program, so it has to be a file
+            // on the phone rather than stay inside the APK.
+            useLegacyPackaging = true
+            // Flutter has no 32-bit x86 app.
+            excludes += "lib/x86/**"
+        }
+    }
+
     // Kuromoji's two jars both carry these text files; the app needs neither.
     packaging {
         resources {
@@ -110,4 +120,6 @@ flutter {
 dependencies {
     // Japanese readings (kanji to kana) for romanized lyrics, offline.
     implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
+    // Python and QuickJS, to run yt-dlp (YtDlp.kt). GPL-3.0.
+    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
 }

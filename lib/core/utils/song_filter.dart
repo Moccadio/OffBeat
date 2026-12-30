@@ -78,8 +78,9 @@ class SortOptions {
 
 final _leadingSymbols = RegExp(r'^[^\p{L}\p{N}]+', unicode: true);
 
-/// Songs whose title, version or artist contains [query] (case-insensitive),
-/// in the order given by [options].
+/// Songs with every word of [query] in their title, version, artist or album
+/// (case-insensitive), so "coldplay yellow" finds Yellow by Coldplay; in the
+/// order given by [options].
 List<Song> filterAndSortSongs(
   List<Song> songs,
   String query,
@@ -100,12 +101,18 @@ List<Song> filterAndSortSongs(
   _last = (songs: songs, options: options, sorted: sorted);
 
   // Accents don't matter either way: "beyonce" finds "Beyoncé".
-  final needle = _foldAccents(query.trim().toLowerCase());
+  final words = _words(query);
   return [
     for (final song in sorted)
-      if (needle.isEmpty || _searchKey(song).contains(needle)) song,
+      if (words.every(_searchKey(song).contains)) song,
   ];
 }
+
+List<String> _words(String query) =>
+    _foldAccents(query.trim().toLowerCase())
+        .split(RegExp(r'\s+'))
+        .where((word) => word.isNotEmpty)
+        .toList();
 
 ({List<Song> songs, SortOptions options, List<Song> sorted})? _last;
 
@@ -231,20 +238,25 @@ String _searchKey(Song song) => _searchKeys[song] ??= _foldAccents(
 /// Where [query] shows up in [text], ignoring case and accents as the
 /// search does: start and end of each match. Empty when it doesn't, or
 /// when lowercasing changed the text's length (a few letters like `İ` do),
-/// as the positions would no longer line up with [text].
+/// as the positions would no longer line up with [text]. Without the whole
+/// [query], its words count, but not single letters: those are everywhere.
 List<(int, int)> searchMatches(String text, String query) {
-  final needle = _foldAccents(query.trim().toLowerCase());
-  if (needle.isEmpty) return const [];
+  final phrase = _foldAccents(query.trim().toLowerCase());
+  if (phrase.isEmpty) return const [];
   final lower = text.toLowerCase();
   if (lower.length != text.length) return const [];
   final haystack = _foldAccents(lower);
+  final words = haystack.contains(phrase)
+      ? [phrase]
+      : (_words(query).where((word) => word.length > 1).toList()
+          // The longest first, where two start at the same place.
+          ..sort((a, b) => b.length.compareTo(a.length)));
+  if (words.isEmpty) return const [];
   return [
-    for (
-      var at = haystack.indexOf(needle);
-      at >= 0;
-      at = haystack.indexOf(needle, at + needle.length)
-    )
-      (at, at + needle.length),
+    for (final match in RegExp(
+      words.map(RegExp.escape).join('|'),
+    ).allMatches(haystack))
+      (match.start, match.end),
   ];
 }
 

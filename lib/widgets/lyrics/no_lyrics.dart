@@ -53,20 +53,28 @@ class NoLyricsView extends ConsumerWidget {
           Icon(Icons.lyrics_outlined, size: 40, color: colors.onSurfaceVariant),
           const SizedBox(height: 12),
           Text('No lyrics yet', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 20),
-          FilledButton.tonalIcon(
-            onPressed: () => _find(context, ref),
-            icon: const Icon(Icons.manage_search_rounded),
-            label: const Text('Find lyrics'),
-          ),
-          const SizedBox(height: 4),
-          TextButton(
-            onPressed: () =>
-                ((inPanel ? pagesNavigatorKey.currentState : null) ??
-                        Navigator.of(context))
-                    .push(EditSongScreen.route(song, openLyrics: true)),
-            child: const Text('Paste my own'),
-          ),
+          if (song.isOnline) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Download the song to add them.',
+              style: TextStyle(color: colors.onSurfaceVariant),
+            ),
+          ] else ...[
+            const SizedBox(height: 20),
+            FilledButton.tonalIcon(
+              onPressed: () => _find(context, ref),
+              icon: const Icon(Icons.manage_search_rounded),
+              label: const Text('Find lyrics'),
+            ),
+            const SizedBox(height: 4),
+            TextButton(
+              onPressed: () =>
+                  ((inPanel ? pagesNavigatorKey.currentState : null) ??
+                          Navigator.of(context))
+                      .push(EditSongScreen.route(song, openLyrics: true)),
+              child: const Text('Paste my own'),
+            ),
+          ],
         ],
       ),
     );

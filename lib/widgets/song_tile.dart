@@ -105,6 +105,19 @@ class SongTile extends StatelessWidget {
               padding: const EdgeInsets.only(right: 8),
               child: EqualizerIndicator(animating: isPlaying),
             ),
+          // Only in the queue: tells it from the library's songs there.
+          if (song.isOnline)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: Tooltip(
+                message: 'Not in your library',
+                child: Icon(
+                  Icons.cloud_outlined,
+                  size: 16,
+                  color: context.colors.onSurfaceVariant,
+                ),
+              ),
+            ),
           if (song.isFavorite)
             Padding(
               padding: const EdgeInsets.only(right: 4),

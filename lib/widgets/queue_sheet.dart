@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/theme.dart';
+import '../providers/online_play_provider.dart';
+import '../providers/online_queue_provider.dart';
 import '../providers/player_provider.dart';
 import '../services/audio_handler.dart';
+import 'cover_art.dart';
 import 'song_tile.dart';
 import 'glass.dart';
 import 'dialogs.dart';
@@ -58,6 +61,7 @@ class _QueueViewState extends ConsumerState<QueueView>
       }
       _clearing.value = 0;
     });
+    ref.read(onlineQueueProvider.notifier).clear();
     await handler.clearUpcoming();
   }
 
@@ -89,6 +93,7 @@ class _QueueViewState extends ConsumerState<QueueView>
     final current = queue?.index;
     final isPlaying = ref.watch(playerStateProvider).value?.playing ?? false;
     final handler = ref.read(audioHandlerProvider);
+    final coming = ref.watch(onlineQueueProvider);
     // Open with the current song near the top.
     // ponytail: rows grow with the phone's text size about as much as the
     // text; close enough to land near the current song.
@@ -100,18 +105,18 @@ class _QueueViewState extends ConsumerState<QueueView>
     return Column(
       children: [
         SheetTitle(
-          'Queue · ${entries.length}',
+          'Queue · ${entries.length + coming.length}',
           padding: const EdgeInsets.fromLTRB(16, 0, 8, 4),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               TextButton.icon(
                 onPressed:
-                    current == null ||
-                        current + 1 >= entries.length ||
-                        _clearing.isAnimating
+                    _clearing.isAnimating ||
+                        coming.isEmpty &&
+                            (current == null || current + 1 >= entries.length)
                     ? null
-                    : () => _clearUpcoming(handler, current),
+                    : () => _clearUpcoming(handler, current ?? 0),
                 icon: const Icon(Icons.clear_all_rounded),
                 label: const Text('Clear upcoming'),
               ),
@@ -129,6 +134,14 @@ class _QueueViewState extends ConsumerState<QueueView>
             scrollController: _scroll,
             buildDefaultDragHandles: false,
             itemCount: entries.length,
+            footer: coming.isEmpty
+                ? null
+                : Column(
+                    children: [
+                      for (final entry in coming)
+                        _ComingTile(key: ObjectKey(entry), entry: entry),
+                    ],
+                  ),
             onReorderItem: (from, to) {
               setState(() {
                 final reordered = [...entries];
@@ -199,6 +212,83 @@ class _QueueViewState extends ConsumerState<QueueView>
           ),
         ),
       ],
+    );
+  }
+}
+
+/// A song on its way into the queue: waiting, or being fetched.
+class _ComingTile extends ConsumerWidget {
+  const _ComingTile({super.key, required this.entry});
+
+  final QueuedOnline entry;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final video = entry.video;
+    final progress = ref.watch(
+      onlinePlayProvider.select((s) => s.progress[video.url]),
+    );
+    final quiet = context.colors.onSurfaceVariant;
+    final initials = CoverArt(
+      coverPath: null,
+      title: video.title,
+      artist: video.channel,
+      size: 52,
+      borderRadius: Radii.small,
+    );
+    // As tall as the songs above, which it becomes: the list stays put.
+    return ListTile(
+      contentPadding: const EdgeInsets.only(left: 16, right: 4),
+      minTileHeight: 72,
+      leading: Opacity(
+        opacity: 0.6,
+        child: switch (video.thumbnail) {
+          null => initials,
+          final url => ClipRRect(
+            borderRadius: BorderRadius.circular(Radii.small),
+            child: Image.network(
+              url,
+              width: 52,
+              height: 52,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => initials,
+            ),
+          ),
+        },
+      ),
+      title: Text(
+        video.title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: quiet),
+      ),
+      subtitle: Text(
+        [
+          if (entry.next) 'Next',
+          progress == null ? 'Waiting' : 'Getting the song…',
+        ].join(' · '),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (progress != null)
+            SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                value: progress == 0 ? null : progress,
+              ),
+            ),
+          IconButton(
+            tooltip: 'Remove from queue',
+            icon: const Icon(Icons.close_rounded),
+            onPressed: () =>
+                ref.read(onlineQueueProvider.notifier).remove(entry),
+          ),
+        ],
+      ),
     );
   }
 }

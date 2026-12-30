@@ -102,6 +102,14 @@ class Song {
     playCount: playCount,
   );
 
+  /// The folder songs played from the Download page are kept in; not one
+  /// the library scans.
+  static const onlineFolder = 'offbeat_online';
+
+  /// Fetched only to be heard: not in the library, and its file may be gone
+  /// the next time. So no heart, playlists, editing or deleting.
+  bool get isOnline => p.split(path).contains(onlineFolder);
+
   /// Name of the folder the file is in, e.g. `Download`.
   String get folderName => p.basename(p.dirname(path));
 

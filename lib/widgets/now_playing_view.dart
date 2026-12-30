@@ -143,7 +143,7 @@ class _NowPlayingViewState extends ConsumerState<NowPlayingView> {
             ),
           ),
         ),
-        FavoriteButton(song: song),
+        if (!song.isOnline) FavoriteButton(song: song),
       ],
     );
     // Always the same buttons, so the cover keeps its size from song to
