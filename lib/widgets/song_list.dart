@@ -14,6 +14,7 @@ import '../providers/library_provider.dart';
 import '../providers/player_provider.dart';
 import 'glass.dart';
 import 'letter_scroller.dart';
+import 'player_shortcuts.dart';
 import 'song_actions.dart';
 import 'song_tile.dart';
 import 'toast.dart';
@@ -176,6 +177,12 @@ class _SongListState extends ConsumerState<SongList> {
     }
     if (!TickerMode.valuesOf(context).enabled ||
         !(ModalRoute.of(context)?.isCurrent ?? true)) {
+      return false;
+    }
+    // A dialog or menu over the whole app gets its keys itself: closing one
+    // with Esc keeps the songs ticked.
+    final root = rootNavigatorKey.currentState;
+    if (root != null && root != Navigator.of(context) && root.canPop()) {
       return false;
     }
     final key = event.logicalKey;

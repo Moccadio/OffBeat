@@ -111,15 +111,21 @@ List<_Action> _selectionActions(
 ) {
   // Runs an action on the selected songs, then stops selecting. Waits for
   // it, so the bar (and its context) stays while the action asks
-  // something, e.g. the delete confirmation.
+  // something, e.g. the delete confirmation; the songs stay ticked when
+  // that is cancelled ([action] says false).
   // Disabled until a song is ticked.
-  VoidCallback? run(Future<void> Function(List<Song>) action) =>
+  VoidCallback? ask(Future<bool> Function(List<Song>) action) =>
       selected.isEmpty
       ? null
       : () async {
-          await action(selected);
-          if (context.mounted) onDone();
+          final done = await action(selected);
+          if (done && context.mounted) onDone();
         };
+  VoidCallback? run(Future<void> Function(List<Song>) action) =>
+      ask((songs) async {
+        await action(songs);
+        return true;
+      });
   return [
     (
       icon: Icons.playlist_play_outlined,
@@ -136,7 +142,7 @@ List<_Action> _selectionActions(
     (
       icon: Icons.library_add_outlined,
       label: 'Playlist',
-      onTap: run((songs) => showAddToPlaylist(context, ref, songs)),
+      onTap: ask((songs) => showAddToPlaylist(context, ref, songs)),
       color: null,
     ),
     (
@@ -148,7 +154,7 @@ List<_Action> _selectionActions(
     (
       icon: Icons.delete_outline_rounded,
       label: 'Delete',
-      onTap: run((songs) => deleteSongs(context, ref, songs)),
+      onTap: ask((songs) => deleteSongs(context, ref, songs)),
       color: context.colors.error,
     ),
   ];

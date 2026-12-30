@@ -1,6 +1,7 @@
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,7 @@ import 'package:offbeat/providers/database_provider.dart';
 import 'package:offbeat/providers/trash_provider.dart';
 import 'package:offbeat/services/storage/database.dart';
 import 'package:offbeat/widgets/letter_scroller.dart';
+import 'package:offbeat/widgets/player_shortcuts.dart';
 import 'package:offbeat/widgets/song_list.dart';
 import 'package:offbeat/widgets/song_tile.dart';
 
@@ -119,11 +121,67 @@ void main() {
     // The sheet names the songs that go.
     expect(find.textContaining('Delete 2 songs from this'), findsOneWidget);
     expect(find.text('Song 0'), findsWidgets);
+    // Cancelled: they stay ticked, to do something else with.
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(editor.deleted, isNull);
+
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Move to Trash'));
     await tester.pumpAndSettle();
 
     expect(editor.deleted, ['/music/0.mp3', '/music/2.mp3']);
     expect(find.text('Play'), findsOneWidget);
+  });
+
+  testWidgets('Esc on a dialog keeps the songs ticked; the next lets go', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(1600, 900)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          _memoryDatabase(),
+          trashProvider.overrideWithValue(_FakeTrash()),
+        ],
+        child: MaterialApp(
+          navigatorKey: rootNavigatorKey,
+          // Tabs have their own pages, as in the app.
+          home: Navigator(
+            onGenerateRoute: (_) => MaterialPageRoute<void>(
+              builder: (_) => Scaffold(
+                body: SongList(
+                  songs: [
+                    Song(path: '/music/0.mp3', title: 'Song 0', artist: 'A'),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.longPress(find.text('Song 0'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('Move to Trash'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Move to Trash'), findsNothing);
+    expect(find.text('1 selected'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('1 selected'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 1));
   });
 
   testWidgets('a song is deleted from its ⋮ menu, after the menu closed', (

@@ -486,8 +486,9 @@ Future<void> hideSongs(BuildContext context, WidgetRef ref, List<Song> songs) {
 }
 
 /// Asks in a sheet that lists the songs, then moves their files to the
-/// Trash, or only hides them when the user picks that instead.
-Future<void> deleteSongs(
+/// Trash, or only hides them when the user picks that instead. False when
+/// cancelled.
+Future<bool> deleteSongs(
   BuildContext context,
   WidgetRef ref,
   List<Song> songs,
@@ -496,9 +497,12 @@ Future<void> deleteSongs(
     context: context,
     builder: (sheetContext) => _DeleteSheet(songs: songs),
   );
-  if (!context.mounted) return;
-  if (choice == _DeleteChoice.hide) return hideSongs(context, ref, songs);
-  if (choice != _DeleteChoice.delete) return;
+  if (!context.mounted) return false;
+  if (choice == _DeleteChoice.hide) {
+    await hideSongs(context, ref, songs);
+    return true;
+  }
+  if (choice != _DeleteChoice.delete) return false;
 
   final messenger = ScaffoldMessenger.of(context);
   final trash = ref.read(trashProvider);
@@ -517,6 +521,7 @@ Future<void> deleteSongs(
   } catch (error) {
     showToast(messenger, failureMessage("Couldn't delete.", error));
   }
+  return true;
 }
 
 String _songCount(int count) => '$count ${count == 1 ? 'song' : 'songs'}';
@@ -635,7 +640,8 @@ void _showMessage(BuildContext context, String text, {VoidCallback? undo}) {
 }
 
 /// Lets the user pick a playlist (or create one) and adds [songs] to it.
-Future<void> showAddToPlaylist(
+/// False when cancelled.
+Future<bool> showAddToPlaylist(
   BuildContext context,
   WidgetRef ref,
   List<Song> songs,
@@ -692,12 +698,12 @@ Future<void> showAddToPlaylist(
       },
     ),
   );
-  if (chosenId == null || !context.mounted) return;
+  if (chosenId == null || !context.mounted) return false;
 
   final playlistId = chosenId == newPlaylist
       ? await createPlaylist(context, ref)
       : chosenId;
-  if (playlistId == null) return;
+  if (playlistId == null) return false;
 
   final repo = ref.read(playlistRepositoryProvider);
   var added = 0;
@@ -713,4 +719,5 @@ Future<void> showAddToPlaylist(
         _ => 'Added ${_songCount(added)} to playlist',
       }),
     );
+  return true;
 }
